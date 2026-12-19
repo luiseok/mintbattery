@@ -1,0 +1,103 @@
+import Foundation
+import Measurement
+import os
+
+/// A reader that returns what the test sets, counts its calls and notices the main thread.
+final class FakeReader<Value: Sendable>: Sendable {
+    private struct State {
+        var value: Value?
+        var reads = 0
+        var usedMainThread = false
+        var gate: Gate?
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
+
+    init(_ value: Value?) { state = OSAllocatedUnfairLock(initialState: State(value: value)) }
+
+    var value: Value? {
+        get { state.withLock { $0.value } }
+        set { state.withLock { $0.value = newValue } }
+    }
+
+    /// Holds up `readPercent()`.
+    var gate: Gate? {
+        get { state.withLock { $0.gate } }
+        set { state.withLock { $0.gate = newValue } }
+    }
+
+    var reads: Int { state.withLock { $0.reads } }
+    var usedMainThread: Bool { state.withLock { $0.usedMainThread } }
+
+    func read() -> Value? {
+        state.withLock {
+            $0.reads += 1
+            if pthread_main_np() != 0 { $0.usedMainThread = true }
+            return $0.value
+        }
+    }
+}
+
+extension FakeReader: MacBatteryReading where Value == BatteryReading {}
+extension FakeReader: StorageReadingSource where Value == StorageReading {}
+extension FakeReader: OSHealthReading where Value == Int {
+    /// Like the real reader, returns nil when it is cancelled.
+    func readPercent() async -> Int? {
+        let percent = read()
+        await gate?.pass()
+        return Task.isCancelled ? nil : percent
+    }
+}
+
+/// Holds up whoever passes it until the test opens it or the task is cancelled.
+final class Gate: Sendable {
+    private let entries: AsyncStream<Void>
+    private let entry: AsyncStream<Void>.Continuation
+    private let inside = OSAllocatedUnfairLock<[AsyncStream<Void>.Continuation]>(initialState: [])
+
+    init() { (entries, entry) = AsyncStream.makeStream() }
+
+    func pass() async {
+        let (opened, continuation) = AsyncStream<Void>.makeStream()
+        inside.withLock { $0.append(continuation) }
+        entry.yield()
+        for await _ in opened {}
+    }
+
+    /// Returns once somebody waits at the gate. Each arrival counts once.
+    func arrival() async {
+        for await _ in entries { return }
+    }
+
+    /// Lets everybody through who is waiting now.
+    func open() {
+        inside.withLock {
+            $0.forEach { $0.finish() }
+            $0 = []
+        }
+    }
+}
+
+/// Replaces the waiting of `run()`. Each wait lasts until the test ends it or it is cancelled.
+final class FakeWait: Sendable {
+    private let gate = Gate()
+    private let durations = OSAllocatedUnfairLock<[Duration]>(initialState: [])
+    private let cancellations = OSAllocatedUnfairLock(initialState: 0)
+
+    /// How many waits were cancelled instead of ended by the test.
+    var cancelled: Int { cancellations.withLock { $0 } }
+
+    func wait(_ duration: Duration) async {
+        durations.withLock { $0.append(duration) }
+        await gate.pass()
+        if Task.isCancelled { cancellations.withLock { $0 += 1 } }
+    }
+
+    /// The length of the next wait, once it has begun.
+    func next() async -> Duration? {
+        await gate.arrival()
+        return durations.withLock { $0.last }
+    }
+
+    func end() { gate.open() }
+}

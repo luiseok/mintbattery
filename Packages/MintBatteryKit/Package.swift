@@ -16,9 +16,9 @@ let package = Package(
         .target(name: "CStorageBridge", linkerSettings: [.linkedFramework("IOKit")]),
         .target(name: "Measurement", dependencies: ["CStorageBridge"]),
         .target(name: "History", dependencies: ["Measurement", .product(name: "GRDB", package: "GRDB.swift")]),
-        .target(name: "Monitoring"),
+        .target(name: "Monitoring", dependencies: ["Measurement", "History"]),
         .testTarget(name: "MeasurementTests", dependencies: ["Measurement"]),
         .testTarget(name: "HistoryTests", dependencies: ["History", .product(name: "GRDB", package: "GRDB.swift")]),
-        .testTarget(name: "MonitoringTests", dependencies: ["Monitoring"]),
+        .testTarget(name: "MonitoringTests", dependencies: ["Monitoring", .product(name: "GRDB", package: "GRDB.swift")]),
     ]
 )
