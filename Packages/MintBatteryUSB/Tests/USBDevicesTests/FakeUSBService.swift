@@ -7,6 +7,8 @@ final class FakeUSBService: Sendable {
     /// What a made-up device does. Holds only property lists, which never change.
     struct Device: @unchecked Sendable {
         var connection = 1
+        /// Listed as well, before `connection`, as can happen between unplugging and plugging in.
+        var otherConnection: Int?
         var identity: [String: Any] = [
             "DeviceName": "Test Phone", "ProductType": "iPhone16,1", "ProductVersion": "26.1",
             "SerialNumber": "TESTDEVICE01",
@@ -81,7 +83,7 @@ final class FakeUSBService: Sendable {
     func plugIn(_ udid: String, _ device: Device) {
         unplug(udid)
         state.withLock { $0.devices[udid] = device }
-        announce(["MessageType": "Attached", "DeviceID": device.connection, "Properties": properties(udid, device)])
+        announce(attached(udid, device.connection))
     }
 
     /// Ends all connections to the device, as the real service does.
@@ -104,8 +106,11 @@ final class FakeUSBService: Sendable {
 
     // MARK: - The service
 
-    private func properties(_ udid: String, _ device: Device) -> [String: Any] {
-        ["ConnectionType": "USB", "DeviceID": device.connection, "ProductID": 4776, "SerialNumber": udid]
+    private func attached(_ udid: String, _ connection: Int) -> [String: Any] {
+        let properties: [String: Any] = [
+            "ConnectionType": "USB", "DeviceID": connection, "ProductID": 4776, "SerialNumber": udid,
+        ]
+        return ["MessageType": "Attached", "DeviceID": connection, "Properties": properties]
     }
 
     private func announce(_ message: [String: Any]) {
@@ -118,9 +123,10 @@ final class FakeUSBService: Sendable {
             let devices = state.withLock { $0.devices }
             switch request["MessageType"] as? String {
             case "ListDevices":
-                sendMessage(["DeviceList": devices.map { udid, device in
-                    ["MessageType": "Attached", "DeviceID": device.connection, "Properties": properties(udid, device)]
-                }], tag: tag, to: client)
+                let list = devices.flatMap { udid, device in
+                    [device.otherConnection, device.connection].compactMap(\.self).map { attached(udid, $0) }
+                }
+                sendMessage(["DeviceList": list], tag: tag, to: client)
             case "Listen":
                 sendMessage(["MessageType": "Result", "Number": 0], tag: tag, to: client)
                 state.withLock { $0.listeners.append(client) }
@@ -196,9 +202,7 @@ final class FakeUSBService: Sendable {
 
     static func xml(_ value: Any) -> Data { data(value, .xml) }
 
-    static func binary(_ value: Any) -> Data { data(value, .binary) }
-
-    private static func data(_ value: Any, _ format: PropertyListSerialization.PropertyListFormat) -> Data {
+    static func data(_ value: Any, _ format: PropertyListSerialization.PropertyListFormat) -> Data {
         (try? PropertyListSerialization.data(fromPropertyList: value, format: format, options: 0)) ?? Data()
     }
 

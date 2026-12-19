@@ -16,13 +16,12 @@ final class FakeUSB: USBDeviceSource {
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    /// Also for a device that is there: like a cable that was out for a moment. Its old
-    /// connection can still be listed.
-    func plugIn(_ udid: String, listingOld: Bool = false) {
+    /// Also for a device that is there: like a cable that was out for a moment.
+    func plugIn(_ udid: String) {
         state.withLock {
             $0.connections += 1
             $0.attached = [USBAttachment(udid: udid, connection: $0.connections)]
-                + ($0.attached ?? []).filter { $0.udid != udid || listingOld }
+                + ($0.attached ?? []).filter { $0.udid != udid }
         }
         announce()
     }
@@ -30,6 +29,14 @@ final class FakeUSB: USBDeviceSource {
     func unplug(_ udid: String) {
         state.withLock { $0.attached?.removeAll { $0.udid == udid } }
         announce()
+    }
+
+    /// Breaks the promise that each device is listed once.
+    func listTwice(_ udid: String) {
+        state.withLock {
+            $0.connections += 1
+            $0.attached?.append(USBAttachment(udid: udid, connection: $0.connections))
+        }
     }
 
     /// The list cannot be read until the next `plugIn`.

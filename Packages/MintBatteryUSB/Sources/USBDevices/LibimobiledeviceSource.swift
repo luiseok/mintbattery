@@ -19,9 +19,11 @@ public struct LibimobiledeviceSource: USBDeviceSource {
             defer { mb_usb_free(list) }
             // Goes on for as long as the app runs. Tried again with the next list if it fails.
             _ = mb_usb_watch { Self.listeners.withLock { $0.values.forEach { $0.yield() } } }
-            return UnsafeBufferPointer(start: list, count: count).map { item in
+            var udids: Set<String> = []
+            return UnsafeBufferPointer(start: list, count: count).compactMap { item in
                 let udid = withUnsafeBytes(of: item.udid) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-                return USBAttachment(udid: udid, connection: item.connection)
+                // Between unplugging and plugging in again the system can list a device twice.
+                return udids.insert(udid).inserted ? USBAttachment(udid: udid, connection: item.connection) : nil
             }
         }
     }
@@ -52,12 +54,12 @@ final class DeviceSession: USBSession {
         await queue.result { [self] in
             if device == nil, !isClosed { device = mb_usb_open(attachment.udid, attachment.connection) }
             guard let device else { return .failed }
-            var data: UnsafeMutablePointer<CChar>?
+            var xml: UnsafeMutablePointer<CChar>?
             var length = 0
-            switch mb_usb_read(device, &data, &length) {
+            switch mb_usb_read(device, &xml, &length) {
             case MB_USB_OK:
-                defer { mb_usb_free(data) }
-                return Self.result(of: data.map { Data(bytes: $0, count: length) } ?? Data())
+                defer { mb_usb_free(xml) }
+                return Self.result(of: xml.map { Data(bytes: $0, count: length) } ?? Data())
             case MB_USB_NEEDS_TRUST: return .needsTrust
             case MB_USB_TRUST_DENIED: return .deniedTrust
             default: return .failed
@@ -74,8 +76,10 @@ final class DeviceSession: USBSession {
     }
 
     /// What `mb_usb_read` gave.
-    static func result(of data: Data) -> USBReadResult {
-        guard let answer = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+    static func result(of xml: Data) -> USBReadResult {
+        // A single string with broken UTF-8 would otherwise make everything unreadable.
+        let valid = Data(String(decoding: xml, as: UTF8.self).utf8)
+        guard let answer = try? PropertyListSerialization.propertyList(from: valid, format: nil) as? [String: Any],
               let identity = (answer["Identity"] as? [String: Any]).flatMap(DeviceIdentity.init(iosProperties:))
         else { return .failed }
         let battery = answer["Battery"] as? [String: Any]

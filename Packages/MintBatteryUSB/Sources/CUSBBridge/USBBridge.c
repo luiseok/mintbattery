@@ -17,10 +17,6 @@ static const uint32_t MAX_LENGTH = 1024 * 1024;
 int OPENSSL_init_crypto(uint64_t options, const void *settings);
 static const uint64_t OPENSSL_INIT_NO_ATEXIT = 0x00080000;
 
-struct mb_usb_device {
-    idevice_t handle;
-};
-
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static bool prepared = false;                               // both guarded by `lock`
 static idevice_subscription_context_t subscription = NULL;  // never freed
@@ -86,19 +82,13 @@ mb_usb_device_t *mb_usb_open(const char *udid, uint32_t connection) {
     uint32_t current = 0;
     idevice_t handle = new_handle(udid, &current);
     if (!handle) return NULL;
-    mb_usb_device_t *device = current == connection ? malloc(sizeof(*device)) : NULL;
-    if (device) {
-        device->handle = handle;
-    } else {
-        idevice_free(handle);
-    }
-    return device;
+    if (current == connection) return handle;
+    idevice_free(handle);
+    return NULL;
 }
 
 void mb_usb_close(mb_usb_device_t *device) {
-    if (!device) return;
-    idevice_free(device->handle);
-    free(device);
+    if (device) idevice_free(device);
 }
 
 // MARK: - Reading
@@ -200,31 +190,20 @@ static mb_usb_result_t read_device(idevice_t handle, plist_t answer) {
     return result;
 }
 
-// A binary property list holds equal strings only once, so its length can hide how much memory it
-// takes to read. As XML, everything is written out.
-static bool is_too_long(plist_t answer) {
-    char *xml = NULL;
-    uint32_t length = 0;
-    bool fits = plist_to_xml(answer, &xml, &length) == PLIST_ERR_SUCCESS && length <= MAX_LENGTH;
-    plist_mem_free(xml);
-    return !fits;
-}
-
-mb_usb_result_t mb_usb_read(mb_usb_device_t *device, char **data, size_t *length) {
-    *data = NULL;
+mb_usb_result_t mb_usb_read(mb_usb_device_t *device, char **xml, size_t *length) {
+    *xml = NULL;
     *length = 0;
     plist_t answer = plist_new_dict();
-    mb_usb_result_t result = read_device(device->handle, answer);
-    if (result == MB_USB_OK && is_too_long(answer)) result = MB_USB_FAILED;
+    mb_usb_result_t result = read_device(device, answer);
     if (result == MB_USB_OK) {
-        char *bytes = NULL;
-        uint32_t count = 0;
-        // Not XML, where a single string with broken UTF-8 would make everything unreadable.
-        if (plist_to_bin(answer, &bytes, &count) == PLIST_ERR_SUCCESS && bytes) {
-            *data = bytes;
-            *length = count;
+        char *text = NULL;
+        uint32_t text_length = 0;
+        // A binary property list would hide its real size, because it holds equal strings only once.
+        if (plist_to_xml(answer, &text, &text_length) == PLIST_ERR_SUCCESS && text && text_length <= MAX_LENGTH) {
+            *xml = text;
+            *length = text_length;
         } else {
-            plist_mem_free(bytes);
+            plist_mem_free(text);
             result = MB_USB_FAILED;
         }
     }

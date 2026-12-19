@@ -472,12 +472,13 @@ struct USBMonitorTests {
         #expect(monitor.historyRevision == 0)
     }
 
-    @Test func theNewerOfTwoConnectionsCounts() async throws {
+    /// The source promises not to.
+    @Test func aDeviceListedTwiceIsThereOnce() async throws {
         try plugIn()
-        usb.plugIn(phone, listingOld: true)
-        await monitor.tick(now: start)
-        #expect(usb.sessions(phone).map(\.attachment.connection) == [2])
-        #expect(states(monitor) == [phone: .ready])
+        usb.listTwice(phone)
+        for seconds in [0, hour] { await monitor.tick(now: after(seconds)) }
+        #expect(monitor.devices.map(\.id) == [phone])
+        #expect(usb.sessions(phone).map(\.reads) == [2])
     }
 
     @Test func anOldListDoesNotReplaceANewerOne() async throws {

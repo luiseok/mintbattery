@@ -20,7 +20,7 @@ typedef struct {
     uint32_t connection;    // differs each time the device is plugged in
 } mb_usb_attachment_t;
 
-typedef struct mb_usb_device mb_usb_device_t;
+typedef struct idevice_private mb_usb_device_t;     // the handle of the library
 
 /// Lists the devices connected by cable. Asks only this Mac, not the devices. Returns false if
 /// the list cannot be read. Free `*list` with `mb_usb_free`.
@@ -30,11 +30,12 @@ bool mb_usb_list(mb_usb_attachment_t **list, size_t *count);
 mb_usb_device_t *mb_usb_open(const char *udid, uint32_t connection);
 void mb_usb_close(mb_usb_device_t *device);
 
-/// Reads what the device says about itself and its battery, as a binary property list with the
+/// Reads what the device says about itself and its battery, as an XML property list with the
 /// dictionaries Identity, Battery and BatteryPack; the last two can be missing. Only after
-/// MB_USB_OK, `*data` has `*length` bytes that `mb_usb_free` frees. A device that does not know
-/// this computer asks its user whether to trust it.
-mb_usb_result_t mb_usb_read(mb_usb_device_t *device, char **data, size_t *length);
+/// MB_USB_OK, `*xml` has `*length` bytes that `mb_usb_free` frees. They are not always valid
+/// UTF-8, because the library passes on what the device sent. A device that does not know this
+/// computer asks its user whether to trust it.
+mb_usb_result_t mb_usb_read(mb_usb_device_t *device, char **xml, size_t *length);
 
 void mb_usb_free(void *memory);
 

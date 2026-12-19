@@ -19,26 +19,28 @@ private let identity = [
     "DeviceName": "Test Phone", "ProductType": "iPhone16,1", "ProductVersion": "26.1", "SerialNumber": "TESTDEVICE01",
 ]
 
+extension USBReadResult {
+    /// What was read. Throws if the result is another.
+    fileprivate func ok() throws -> (identity: DeviceIdentity, battery: BatteryReading?) {
+        let read: (DeviceIdentity, BatteryReading?)? = if case .ok(let identity, let battery) = self { (identity, battery) } else { nil }
+        return try #require(read, "\(self)")
+    }
+}
+
 struct AnswerTests {
-    private func result(_ answer: [String: Any]) -> USBReadResult { DeviceSession.result(of: FakeUSBService.binary(answer)) }
+    private func result(_ answer: [String: Any]) -> USBReadResult { DeviceSession.result(of: FakeUSBService.xml(answer)) }
 
     @Test func normal() throws {
-        guard case .ok(let device, let reading?) = result(["Identity": identity, "Battery": battery]) else {
-            Issue.record("not read")
-            return
-        }
+        let (device, battery) = try result(["Identity": identity, "Battery": battery]).ok()
+        let reading = try #require(battery)
         #expect(device.kind == .iphone && device.serial == "TESTDEVICE01" && device.osVersion == "26.1")
         #expect(reading.cycleCount == 109 && reading.osHealthPercent == 92 && reading.source == .usbIOS)
         #expect(reading.batterySerial == "TESTBATTERY01" && reading.amperageMA == -512)
     }
 
-    @Test func packFillsTheGaps() {
-        guard case .ok(_, let reading?) = result(
-            ["Identity": identity, "Battery": ["CycleCount": 109], "BatteryPack": battery]) else {
-            Issue.record("not read")
-            return
-        }
-        #expect(reading.osHealthPercent == 92)
+    @Test func packFillsTheGaps() throws {
+        let answer = ["Identity": identity, "Battery": ["CycleCount": 109], "BatteryPack": battery]
+        #expect(try result(answer).ok().battery?.osHealthPercent == 92)
     }
 
     @Test func noBattery() throws {
@@ -48,9 +50,9 @@ struct AnswerTests {
     }
 
     @Test func brokenAnswersFail() {
-        let whole = FakeUSBService.binary(["Identity": identity, "Battery": battery])
-        for data in [Data(), whole.prefix(whole.count / 2), Data("bplist00".utf8), FakeUSBService.binary(["a", "b"])] {
-            #expect(DeviceSession.result(of: data) == .failed)
+        let whole = FakeUSBService.xml(["Identity": identity, "Battery": battery])
+        for xml in [Data(), whole.prefix(whole.count / 2), Data("<plist>".utf8), FakeUSBService.xml(["a", "b"])] {
+            #expect(DeviceSession.result(of: xml) == .failed)
         }
         #expect(result(["Battery": battery]) == .failed)
         #expect(result(["Identity": "none"]) == .failed)
@@ -101,10 +103,6 @@ struct FakeServiceTests {
         return await session.read()
     }
 
-    private func cycles(_ result: USBReadResult) -> Int? {
-        if case .ok(_, let reading) = result { reading?.cycleCount } else { nil }
-    }
-
     /// Returns once `condition` holds. The time limit of the suite ends a wait for nothing.
     private func until(_ condition: () -> Bool) async throws {
         while !condition() { try await Task.sleep(for: .milliseconds(2)) }
@@ -124,11 +122,21 @@ struct FakeServiceTests {
         try await until { service.openConnections <= 1 }   // at most the subscription
     }
 
+    @Test func aDeviceListedTwiceIsAttachedOnce() async throws {
+        var twice = device(7)
+        twice.otherConnection = 8
+        service.plugIn("TESTUDID01", twice)
+        let attached = try #require(await source.attachedDevices())
+        #expect(attached == [USBAttachment(udid: "TESTUDID01", connection: 7)])
+        // It is the one that `mb_usb_open` finds, which fails for any other.
+        let session = source.session(for: try #require(attached.first))
+        defer { session.close() }
+        #expect(try await session.read().ok().battery?.cycleCount == 109)
+    }
+
     @Test func readsTheBattery() async throws {
-        guard case .ok(let identity, let reading?) = try await read(device()) else {
-            Issue.record("not read")
-            return
-        }
+        let (identity, battery) = try await read(device()).ok()
+        let reading = try #require(battery)
         #expect(identity == DeviceIdentity(
             kind: .iphone, serial: "TESTDEVICE01", hardwareModel: "iPhone16,1", deviceName: "Test Phone", osVersion: "26.1"))
         #expect(reading.osHealthPercent == 92 && reading.cycleCount == 109 && reading.amperageMA == -512)
@@ -138,29 +146,23 @@ struct FakeServiceTests {
     @Test func otherEntriesAreTried() async throws {
         var old = device()
         old.registry = ["AppleSmartBattery": [:], "AppleARMPMUCharger": battery]
-        #expect(cycles(try await read(old)) == 109)
+        #expect(try await read(old).ok().battery?.cycleCount == 109)
         old.registry = ["AppleSmartBattery": ["CycleCount": 5], "AppleSmartBatteryPack": battery]
-        guard case .ok(_, let reading?) = try await read(old) else {
-            Issue.record("not read")
-            return
-        }
-        #expect(reading.cycleCount == 5 && reading.osHealthPercent == 92)
+        let reading = try await read(old).ok().battery
+        #expect(reading?.cycleCount == 5 && reading?.osHealthPercent == 92)
     }
 
     @Test func aMissingLevelIsNoProblem() async throws {
         var other = device()
         other.raw["IORegistry AppleSmartBattery"] = FakeUSBService.frame(
             FakeUSBService.xml(["Status": "Success", "Diagnostics": battery]))
-        #expect(cycles(try await read(other)) == 109)
+        #expect(try await read(other).ok().battery?.cycleCount == 109)
     }
 
     @Test func aDeviceWithoutABatteryIsRead() async throws {
         var other = device()
         other.registry = [:]
-        guard case .ok(_, nil) = try await read(other) else {
-            Issue.record("not read")
-            return
-        }
+        #expect(try await read(other).ok().battery == nil)
     }
 
     @Test(arguments: [
@@ -195,7 +197,7 @@ struct FakeServiceTests {
         }
         new.errors = [:]
         service.reset()
-        #expect(cycles(try await read(new)) == 109)
+        #expect(try await read(new).ok().battery?.cycleCount == 109)
         #expect(service.requests.filter { $0 == "Pair" }.count == 1)
         let saved = try #require(service.record("TESTUDID01"))
         #expect(saved != record)
@@ -205,7 +207,7 @@ struct FakeServiceTests {
         new.trustedHost = try #require(
             (PropertyListSerialization.propertyList(from: saved, format: nil) as? [String: Any])?["HostID"] as? String)
         service.reset()
-        #expect(cycles(try await read(new)) == 109)
+        #expect(try await read(new).ok().battery?.cycleCount == 109)
         #expect(!service.requests.contains("Pair"))
     }
 
@@ -233,7 +235,7 @@ struct FakeServiceTests {
         if step == "Goodbye" { lost.registry = [:] }
         lost.dropped = [step]
         #expect(try await read(lost) == .failed)
-        #expect(cycles(try await read(device())) == 109)
+        #expect(try await read(device()).ok().battery?.cycleCount == 109)
     }
 
     /// Although the device goes on answering: the next reply could belong to this question.
@@ -262,16 +264,13 @@ struct FakeServiceTests {
         }
         var other = device()
         other.raw["GetValue DeviceName"] = reply(["Request": "GetValue", "Value": "Test@"])
-        guard case .ok(let identity, let reading) = try await read(other) else {
-            Issue.record("not read")
-            return
-        }
+        let (identity, reading) = try await read(other).ok()
         #expect(identity.deviceName?.hasPrefix("Test") == true && reading?.cycleCount == 109)
 
         other = device()
         let properties = battery.merging(["Unused": "@"]) { $1 }
         other.raw["IORegistry AppleSmartBattery"] = reply(["Status": "Success", "Diagnostics": ["IORegistry": properties]])
-        #expect(cycles(try await read(other)) == 109)
+        #expect(try await read(other).ok().battery?.cycleCount == 109)
     }
 
     /// One megabyte is far more than a battery has to say.
@@ -280,9 +279,9 @@ struct FakeServiceTests {
         long.registry["AppleSmartBattery"]?["Padding"] = String(repeating: "X", count: 1_100_000)
         #expect(try await read(long) == .failed)
 
-        // A binary property list holds equal strings only once, so it can be short.
+        // A device can send a short binary property list, which holds equal strings only once.
         let repeated = battery.merging(["Padding": Array(repeating: String(repeating: "X", count: 1_000), count: 1_100)]) { $1 }
-        let short = FakeUSBService.binary(["Status": "Success", "Diagnostics": ["IORegistry": repeated]])
+        let short = FakeUSBService.data(["Status": "Success", "Diagnostics": ["IORegistry": repeated]], .binary)
         #expect(short.count < 10_000)
         long.raw["IORegistry AppleSmartBattery"] = FakeUSBService.frame(short)
         #expect(try await read(long) == .failed)
@@ -351,7 +350,8 @@ struct FakeServiceTests {
                 }
                 return await group.reduce(into: []) { $0.append($1) }
             }
-            #expect(results.count { cycles($0) == 109 } == 6)
+            #expect(results.count == 6)
+            for result in results { #expect(try result.ok().battery?.cycleCount == 109) }
         }
     }
 }

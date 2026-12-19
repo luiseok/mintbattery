@@ -24,7 +24,7 @@ public struct USBAttachment: Hashable, Sendable {
 }
 
 public protocol USBDeviceSource: Sendable {
-    /// Nil if the list cannot be read.
+    /// At most one for each UDID. Nil if the list cannot be read.
     func attachedDevices() async -> [USBAttachment]?
     func session(for attachment: USBAttachment) -> any USBSession
     /// An element when a device may have been plugged in or unplugged. Some changes can be missed.

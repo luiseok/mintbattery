@@ -130,15 +130,12 @@ import Observation
         let number = lists.begun
         guard let attachments = await source.attachedDevices(), number > lists.shown else { return }
         lists.shown = number
-        // Between unplugging and plugging in again a device can be listed twice.
-        let attached = Dictionary(attachments.map { ($0.udid, $0) }) { $0.connection > $1.connection ? $0 : $1 }
-
-        for (udid, connection) in connections where attached[udid] != connection.attachment {
+        for (udid, connection) in connections where !attachments.contains(connection.attachment) {
             connection.session.close()
             connections[udid] = nil
             devices.removeAll { $0.id == udid }
         }
-        for attachment in attachments where connections[attachment.udid] == nil && attached[attachment.udid] == attachment {
+        for attachment in attachments where connections[attachment.udid] == nil {
             connections[attachment.udid] = Connection(attachment, session: source.session(for: attachment))
             devices.append(ConnectedDevice(id: attachment.udid))
         }
