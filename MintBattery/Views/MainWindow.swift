@@ -83,7 +83,7 @@ struct DeviceList: View {
                 }
             }
             if let past = model.recorded?.past, !past.isEmpty {
-                Section("이전 기기") { ForEach(past) { row($0.name, .past($0.id)) } }
+                Section("연결되지 않은 기기") { ForEach(past) { row($0.name, .past($0.id)) } }
             }
         }
     }

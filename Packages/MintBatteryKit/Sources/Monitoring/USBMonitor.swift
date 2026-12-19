@@ -11,14 +11,14 @@ import Observation
     public private(set) var devices: [ConnectedDevice] = []
     /// Goes up whenever something was stored: the sign to query the history again.
     public private(set) var historyRevision = 0
-    /// Saving failed three times in a row.
-    public private(set) var isSavingFailing = false
+    /// Saving what a connected device said failed three times in a row.
+    public var isSavingFailing: Bool { devices.contains { $0.savingFailures.areLasting } }
     /// Whether the window or the menu bar popup is visible.
     public var isVisible = false {
         didSet {
             guard isVisible && !oldValue else { return }
             // A failed read still has to wait for its time.
-            for connection in connections.values where !connection.schedule.hasFailed { connection.schedule = Schedule() }
+            for connection in connections.values where !connection.hasFailed { connection.schedule = Schedule() }
             pause.end()
         }
     }
@@ -31,7 +31,6 @@ import Observation
     /// By UDID, one for each of `devices`.
     private var connections: [String: Connection] = [:]
     private var lists = (begun: 0, shown: 0)
-    private var savingFailures = SavingFailures()
     let pause = Pause()
     /// Whether devices may have changed since `run()` last asked for the list.
     private(set) var hasChanged = false
@@ -44,6 +43,10 @@ import Observation
         var measuring: Task<Void, Never>?
         /// Whether a read of the session has not ended yet. It can outlast `measuring`.
         var isReading = false
+        /// Whether the last read failed.
+        var hasFailed = false
+        /// The user does not trust this Mac. Only they may have the device ask again.
+        var isDenied = false
         var serial: String?
         var batterySerial: String?
         /// The last value the OS reported for the battery since the device was plugged in.
@@ -84,6 +87,9 @@ import Observation
         historyRevision += 1
         // What is running may have saved its values before the deletion.
         await connections[udid]?.measuring?.value
+        guard let connection = connections[udid], !connection.isDenied else { return }
+        // If a read is still going on after its time limit, the first tick after its end measures.
+        connection.schedule = Schedule()
         await measureNow(udid: udid, now: now)
     }
 
@@ -108,7 +114,7 @@ import Observation
     private func start(now: Date) async -> [Task<Void, Never>] {
         await updateList()
         return connections.values
-            .filter { !isBusy(udid: $0.attachment.udid) && $0.schedule.isDue(at: now) }
+            .filter { !isBusy(udid: $0.attachment.udid) && !$0.isDenied && $0.schedule.isDue(at: now) }
             .map { measure($0, now: now) }
     }
 
@@ -138,10 +144,13 @@ import Observation
         }
     }
 
-    /// Does nothing once the device has been unplugged, also if it is there again.
+    /// False once the device has been unplugged, also if it is there again. What was read before
+    /// may then no longer be used: the user may have deleted the records of the device.
+    private func isCurrent(_ connection: Connection) -> Bool { connections[connection.attachment.udid] === connection }
+
     private func update(_ connection: Connection, _ change: (inout ConnectedDevice) -> Void) {
-        let udid = connection.attachment.udid
-        guard connections[udid] === connection, let index = devices.firstIndex(where: { $0.id == udid }) else { return }
+        guard isCurrent(connection),
+              let index = devices.firstIndex(where: { $0.id == connection.attachment.udid }) else { return }
         change(&devices[index])
     }
 
@@ -175,9 +184,11 @@ import Observation
     }
 
     private func take(_ result: USBReadResult?, from connection: Connection, now: Date) async {
+        connection.hasFailed = false
         switch result {
         case .ok(let identity, let reading) where connection.serial == nil || connection.serial == identity.serial:
             connection.serial = identity.serial
+            connection.isDenied = false
             let isSaved = await show(identity, reading, of: connection, now: now)
             if isSaved || isVisible {
                 connection.schedule.succeeded(at: now, next: isVisible ? 5 : 3_600)
@@ -185,10 +196,15 @@ import Observation
                 connection.schedule.failed(at: now)
             }
         case .needsTrust:
+            connection.isDenied = false
             connection.schedule.succeeded(at: now, next: isVisible ? 5 : 60)
             update(connection) { $0.state = .needsTrust }
+        case .deniedTrust:
+            connection.isDenied = true
+            update(connection) { $0.state = .deniedTrust }
         case .ok, .failed, nil:
             // The serial number may not change: a device could write into the histories of others.
+            connection.hasFailed = true
             connection.schedule.failed(at: now)
             await updateList()      // it may just have been unplugged
             update(connection) { $0.state = .unresponsive }
@@ -218,6 +234,7 @@ import Observation
         if health?.origin != .os {
             health = reading?.estimatedHealthPercent.map { HealthValue(percent: $0, origin: .estimated, checkedAt: now) }
         }
+        guard isCurrent(connection) else { return true }
         update(connection) {
             $0.state = .ready
             $0.identity = identity
@@ -229,8 +246,7 @@ import Observation
         guard let store, let reading,
               let measurement = BatteryMeasurement(reading, of: identity, at: now, app: app) else { return true }
         let stored = await offMainActor { try? store.recordBattery(measurement) }
-        savingFailures.add(.battery, failed: stored == nil)
-        isSavingFailing = savingFailures.areLasting
+        update(connection) { $0.savingFailures.add(.battery, failed: stored == nil) }
         if stored == true { historyRevision += 1 }
         return stored != nil
     }

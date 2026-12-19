@@ -4,8 +4,10 @@ import Measurement
 public enum USBReadResult: Equatable, Sendable {
     /// Without a reading, the device did not say anything about its battery.
     case ok(DeviceIdentity, BatteryReading?)
-    /// The device is locked, or the user has not trusted this Mac on it.
+    /// The device is locked, or the user has not trusted this Mac on it yet.
     case needsTrust
+    /// The user chose not to trust this Mac. Another read could ask again.
+    case deniedTrust
     case failed
 }
 
@@ -37,7 +39,7 @@ public protocol USBSession: Sendable {
 }
 
 public struct ConnectedDevice: Identifiable, Equatable, Sendable {
-    public enum State: Sendable { case reading, ready, needsTrust, unresponsive }
+    public enum State: Sendable { case reading, ready, needsTrust, deniedTrust, unresponsive }
 
     /// The UDID. Never store, log or show it.
     public let id: String
@@ -47,4 +49,5 @@ public struct ConnectedDevice: Identifiable, Equatable, Sendable {
     public internal(set) var battery: BatteryReading?
     public internal(set) var health: HealthValue?
     public internal(set) var checkedAt: Date?
+    var savingFailures = SavingFailures()
 }

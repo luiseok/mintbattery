@@ -168,6 +168,35 @@ struct USBMonitorTests {
         #expect(try rows().count == 1)
     }
 
+    /// What goes wrong with one device says nothing about another, or about the next connection.
+    @Test func failuresToSaveAreCountedForEachConnection() async throws {
+        try plugIn()
+        try plugIn(pad, serial: "TESTDEVICE02", model: "iPad13,19")
+        try breakWrites()
+        for minute in [0.0, 1] { await monitor.tick(now: after(minute * 60)) }
+        #expect(usb.reads(phone) == 2 && usb.reads(pad) == 2)
+        #expect(!monitor.isSavingFailing)
+        usb.plugIn(pad)                                 // begins anew
+        await monitor.tick(now: after(2 * 60))
+        #expect(!monitor.isSavingFailing)
+        await monitor.tick(now: after(3 * 60))
+        #expect(usb.reads(phone) == 3)
+        #expect(monitor.isSavingFailing)
+        usb.unplug(phone)
+        await monitor.tick(now: after(3 * 60 + 5))
+        #expect(!monitor.isSavingFailing)
+    }
+
+    /// The device is fine, so whoever looks sees its present values.
+    @Test func aFailureToSaveDoesNotHoldUpTheWindow() async throws {
+        try plugIn()
+        try breakWrites()
+        await monitor.tick(now: start)
+        monitor.isVisible = true
+        for second in [1.0, 6, 11] { await monitor.tick(now: after(second)) }
+        #expect(usb.reads(phone) == 4)
+    }
+
     @Test func newHistoryStartsAtOnce() async throws {
         try plugIn()
         await monitor.tick(now: start)
@@ -179,6 +208,25 @@ struct USBMonitorTests {
         usb.answer(phone, .needsTrust)
         await monitor.startNewHistory(udid: phone, now: after(10))
         #expect(monitor.historyRevision == revision + 1)
+    }
+
+    @Test func newHistoryStartsAsSoonAsAHungReadEnds() async throws {
+        let monitor = impatient(store: store)
+        try plugIn()
+        await monitor.tick(now: start)
+        let gate = Gate()
+        usb.hold(phone, at: gate)
+        await monitor.measureNow(udid: phone, now: after(5))
+        try store.deleteDevice(id: try #require(try store.devices().first).id)
+        await monitor.startNewHistory(udid: phone, now: after(6))
+        await monitor.tick(now: after(7))
+        #expect(usb.reads(phone) == 2)
+        usb.hold(phone, at: nil)
+        gate.open()
+        try await until { !monitor.isBusy(udid: phone) }
+        #expect(try store.devices().isEmpty)
+        await monitor.tick(now: after(8))
+        #expect(try rows().map(\.measuredAt) == [after(8)])
     }
 
     // MARK: - Health
@@ -262,6 +310,43 @@ struct USBMonitorTests {
         #expect(try rows().count == 1)
     }
 
+    /// Another read would bring up the dialog again.
+    @Test func afterADenialOnlyTheUserAsksAgain() async throws {
+        usb.answer(phone, .deniedTrust)
+        usb.plugIn(phone)
+        await monitor.tick(now: start)
+        #expect(states(monitor) == [phone: .deniedTrust])
+        for seconds in [60, hour, 30 * day] { await monitor.tick(now: after(seconds)) }
+        monitor.isVisible = true
+        for seconds in [1.0, 6, 60] { await monitor.tick(now: after(30 * day + seconds)) }
+        await monitor.startNewHistory(udid: phone, now: after(31 * day))
+        #expect(usb.reads(phone) == 1)
+
+        await monitor.measureNow(udid: phone, now: after(32 * day))
+        #expect(usb.reads(phone) == 2)
+        usb.answer(phone, .failed)                      // must not lead to later attempts either
+        await monitor.measureNow(udid: phone, now: after(32 * day + 5))
+        monitor.isVisible = false
+        monitor.isVisible = true
+        await monitor.tick(now: after(33 * day))
+        #expect(usb.reads(phone) == 3)
+        usb.plugIn(phone)
+        await monitor.tick(now: after(34 * day))
+        #expect(usb.reads(phone) == 4)
+    }
+
+    @Test(arguments: [USBReadResult.failed, .deniedTrust], [true, false])
+    func aDeviceThatRecoversIsReadByItselfAgain(from problem: USBReadResult, isLocked: Bool) async throws {
+        usb.answer(phone, problem)
+        usb.plugIn(phone)
+        await monitor.tick(now: start)
+        usb.answer(phone, isLocked ? .needsTrust : .ok(identity(), try reading()))
+        await monitor.measureNow(udid: phone, now: after(5))
+        monitor.isVisible = true
+        await monitor.tick(now: after(6))
+        #expect(usb.reads(phone) == 3)
+    }
+
     /// A small reply of a device can cost gigabytes of memory, even before the user trusts it.
     @Test func failedReadsBackOff() async throws {
         usb.plugIn(phone)
@@ -326,7 +411,24 @@ struct USBMonitorTests {
         #expect(usb.sessions(phone).map(\.closed) == [1])
     }
 
-    /// What it gave is true, but says nothing about the new connection.
+    /// Otherwise it would bring back records that were deleted meanwhile.
+    @Test func aLateAnswerOfAnOldConnectionIsNotUsed() async throws {
+        let gate = Gate()
+        try plugIn()
+        await monitor.tick(now: start)
+        usb.hold(phone, at: gate)
+        let late = Task { await monitor.measureNow(udid: phone, now: after(5)) }
+        await gate.arrival()
+        usb.unplug(phone)
+        await monitor.tick(now: after(10))
+        try store.deleteDevice(id: try #require(try store.devices().first).id)
+        let revision = monitor.historyRevision
+        gate.open()
+        await late.value
+        #expect(try store.devices().isEmpty)
+        #expect(monitor.devices.isEmpty && monitor.historyRevision == revision)
+    }
+
     @Test func aLateAnswerDoesNotReachTheNewConnection() async throws {
         let gate = Gate()
         usb.hold(phone, at: gate)
@@ -341,6 +443,33 @@ struct USBMonitorTests {
         await tick.value
         #expect(monitor.devices.first?.battery?.cycleCount == 110)
         #expect(monitor.devices.first?.checkedAt == after(5))
+        #expect(try rows().map(\.cycleCount) == [110])
+    }
+
+    /// While the history is asked for the last reported health.
+    @Test func aConnectionCanEndWhileItsAnswerIsProcessed() async throws {
+        usb.answer(phone, .ok(identity(), try reading(health: nil)))
+        usb.plugIn(phone)
+        let (holds, hold) = AsyncStream<Void>.makeStream()
+        let release = DispatchSemaphore(value: 0)
+        let database = store.database
+        let blocked = Task.detached {
+            try database.write { _ in
+                hold.finish()
+                release.wait()
+            }
+        }
+        for await _ in holds {}
+        let tick = Task { await monitor.tick(now: start) }
+        try await until { usb.reads(phone) == 1 }
+        try await Task.sleep(for: .milliseconds(50))    // by now it waits for the database
+        usb.unplug(phone)
+        await monitor.tick(now: after(5))
+        release.signal()
+        try await blocked.value
+        await tick.value
+        #expect(try store.devices().isEmpty)
+        #expect(monitor.historyRevision == 0)
     }
 
     @Test func theNewerOfTwoConnectionsCounts() async throws {

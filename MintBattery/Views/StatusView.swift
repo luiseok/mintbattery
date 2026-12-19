@@ -96,7 +96,8 @@ extension ConnectedDevice {
     @MainActor var problem: LocalizedStringKey? {
         switch state {
         case .reading, .ready: nil
-        case .needsTrust: "잠금을 풀고 이 컴퓨터를 신뢰하세요."
+        case .needsTrust: "기기 잠금을 풀고, 신뢰를 묻는 창이 뜨면 '신뢰'를 누르세요."
+        case .deniedTrust: "이 Mac을 신뢰하지 않아 측정할 수 없습니다. 케이블을 다시 연결하고 '신뢰'를 누르세요."
         case .unresponsive: "기기가 응답하지 않습니다. 케이블을 다시 연결하세요."
         }
     }

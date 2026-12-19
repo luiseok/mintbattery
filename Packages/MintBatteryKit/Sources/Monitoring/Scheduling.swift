@@ -31,8 +31,6 @@ struct Schedule {
     private var last: (time: Date, interval: TimeInterval)?
     private var failures = 0
 
-    var hasFailed: Bool { failures > 0 }
-
     /// Counts in both directions, so that a corrected clock cannot stop anything for long. Half
     /// a second less is enough: a slight correction must not put a sample off to the next tick.
     func isDue(at now: Date) -> Bool {
@@ -54,7 +52,7 @@ struct Schedule {
 
 /// Counts for each kind of save how many times in a row it failed. Kinds are counted apart,
 /// because one that works every few seconds would hide one that fails every hour.
-struct SavingFailures {
+struct SavingFailures: Equatable {
     enum Kind { case battery, sample, storage, pruning }
 
     private var counts: [Kind: Int] = [:]
