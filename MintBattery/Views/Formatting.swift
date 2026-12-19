@@ -111,7 +111,7 @@ enum Formatting {
     /// Only the last four characters; nothing of a serial number that is no longer than that.
     static func maskedSerial(_ serial: String) -> String {
         let visible = serial.count > 4 ? serial.suffix(4) : ""
-        return String(repeating: "•", count: serial.count - visible.count) + visible
+        return String(repeating: "*", count: serial.count - visible.count) + visible
     }
 
     /// "MacBook Pro" for a "MacBook Pro (14-inch, Nov 2023)".

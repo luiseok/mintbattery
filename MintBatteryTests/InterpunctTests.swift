@@ -5,7 +5,7 @@ import Testing
 /// with a comma, or write "and".
 struct InterpunctTests {
     private static let forbidden: Set<Unicode.Scalar> = [
-        "\u{00B7}", "\u{0387}", "\u{2027}", "\u{2219}", "\u{22C5}", "\u{2E31}", "\u{30FB}", "\u{FF65}",
+        "\u{00B7}", "\u{0387}", "\u{2022}", "\u{2027}", "\u{2219}", "\u{22C5}", "\u{2E31}", "\u{30FB}", "\u{FF65}",
         "\u{318D}", "\u{119E}",
     ]
 
@@ -24,7 +24,7 @@ struct InterpunctTests {
         #expect(Self.interpuncts(in: "\u{318D}").count == 1)
         #expect(Self.interpuncts(in: #""85% \u{B7} 92%""#).count == 1)
         #expect(Self.interpuncts(in: #""85% \u00b7 92%""#).count == 1)
-        #expect(Self.interpuncts(in: "\u{2022}\u{2022}CE01, 1.5 - 2").isEmpty)
+        #expect(Self.interpuncts(in: "**CE01, 1.5 - 2").isEmpty)
     }
 
     @Test func noSourceHasOne() throws {

@@ -67,10 +67,10 @@ struct FormattingTests {
     }
 
     @Test func maskedSerial() {
-        #expect(Formatting.maskedSerial("TESTDEVICE01") == "••••••••CE01")
-        #expect(Formatting.maskedSerial("CE012") == "•E012")
-        #expect(Formatting.maskedSerial("CE01") == "••••")
-        #expect(Formatting.maskedSerial("01") == "••")
+        #expect(Formatting.maskedSerial("TESTDEVICE01") == "********CE01")
+        #expect(Formatting.maskedSerial("CE012") == "*E012")
+        #expect(Formatting.maskedSerial("CE01") == "****")
+        #expect(Formatting.maskedSerial("01") == "**")
     }
 
     @Test func deviceName() {
