@@ -1,4 +1,6 @@
 import Foundation
+import GRDB
+@testable import History
 @testable import Measurement
 import os
 
@@ -131,4 +133,20 @@ final class FakeWait: Sendable {
     }
 
     func end() { gate.open() }
+}
+
+extension HistoryStore {
+    /// Makes one kind of write fail while everything else works, until `repairWrites`.
+    func breakWrites(_ operation: String = "INSERT", on table: String) throws {
+        try database.write {
+            try $0.execute(sql: """
+                CREATE TRIGGER broken_\(table) BEFORE \(operation) ON \(table)
+                BEGIN SELECT RAISE(ABORT, 'broken'); END
+                """)
+        }
+    }
+
+    func repairWrites(on table: String) throws {
+        try database.write { try $0.execute(sql: "DROP TRIGGER broken_\(table)") }
+    }
 }

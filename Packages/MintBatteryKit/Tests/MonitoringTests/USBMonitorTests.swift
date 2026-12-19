@@ -1,5 +1,4 @@
 import Foundation
-import GRDB
 @testable import Measurement
 import Testing
 @testable import History
@@ -25,7 +24,7 @@ struct USBMonitorTests {
     }
 
     /// A monitor that gives up after a moment. Only for reads that a test holds up.
-    private func impatient(store: HistoryStore?) -> USBMonitor {
+    private func impatient() -> USBMonitor {
         USBMonitor(source: usb, store: store, app: Self.app, readTimeout: .milliseconds(50))
     }
 
@@ -67,17 +66,6 @@ struct USBMonitorTests {
     private func until(_ condition: () throws -> Bool) async throws {
         while try !condition() { try await Task.sleep(for: .milliseconds(2)) }
     }
-
-    /// Breaks the records of batteries until `repairWrites`.
-    private func breakWrites() throws {
-        try store.database.write {
-            try $0.execute(sql: """
-                CREATE TRIGGER broken BEFORE INSERT ON battery_measurements BEGIN SELECT RAISE(ABORT, 'broken'); END
-                """)
-        }
-    }
-
-    private func repairWrites() throws { try store.database.write { try $0.execute(sql: "DROP TRIGGER broken") } }
 
     // MARK: - Recording
 
@@ -154,7 +142,7 @@ struct USBMonitorTests {
 
     @Test func lastingFailuresToSaveAreReported() async throws {
         try plugIn()
-        try breakWrites()
+        try store.breakWrites(on: "battery_measurements")
         for minute in [0, 1, 3] {                       // tried again although nobody looks
             #expect(!monitor.isSavingFailing)
             await monitor.tick(now: after(Double(minute) * 60))
@@ -162,7 +150,7 @@ struct USBMonitorTests {
         #expect(usb.reads(phone) == 3)
         #expect(monitor.isSavingFailing)
         #expect(states(monitor) == [phone: .ready])     // the device is not to blame
-        try repairWrites()
+        try store.repairWrites(on: "battery_measurements")
         await monitor.tick(now: after(7 * 60))
         #expect(!monitor.isSavingFailing)
         #expect(try rows().count == 1)
@@ -172,7 +160,7 @@ struct USBMonitorTests {
     @Test func failuresToSaveAreCountedForEachConnection() async throws {
         try plugIn()
         try plugIn(pad, serial: "TESTDEVICE02", model: "iPad13,19")
-        try breakWrites()
+        try store.breakWrites(on: "battery_measurements")
         for minute in [0.0, 1] { await monitor.tick(now: after(minute * 60)) }
         #expect(usb.reads(phone) == 2 && usb.reads(pad) == 2)
         #expect(!monitor.isSavingFailing)
@@ -190,7 +178,7 @@ struct USBMonitorTests {
     /// The device is fine, so whoever looks sees its present values.
     @Test func aFailureToSaveDoesNotHoldUpTheWindow() async throws {
         try plugIn()
-        try breakWrites()
+        try store.breakWrites(on: "battery_measurements")
         await monitor.tick(now: start)
         monitor.isVisible = true
         for second in [1.0, 6, 11] { await monitor.tick(now: after(second)) }
@@ -211,7 +199,7 @@ struct USBMonitorTests {
     }
 
     @Test func newHistoryStartsAsSoonAsAHungReadEnds() async throws {
-        let monitor = impatient(store: store)
+        let monitor = impatient()
         try plugIn()
         await monitor.tick(now: start)
         let gate = Gate()
@@ -497,7 +485,7 @@ struct USBMonitorTests {
     // MARK: - Reads that do not end
 
     @Test func hungReadBecomesUnresponsive() async throws {
-        let monitor = impatient(store: store)
+        let monitor = impatient()
         usb.hold(phone, at: Gate())
         try plugIn()
         await monitor.tick(now: start)                  // returns although the read goes on
@@ -506,7 +494,7 @@ struct USBMonitorTests {
     }
 
     @Test func hungDeviceIsNotReadAgainUntilDone() async throws {
-        let monitor = impatient(store: store)
+        let monitor = impatient()
         let gate = Gate()
         usb.hold(phone, at: gate)
         try plugIn()
@@ -528,7 +516,7 @@ struct USBMonitorTests {
     }
 
     @Test func hungDeviceWorksAgainAfterItIsPluggedInAnew() async throws {
-        let monitor = impatient(store: store)
+        let monitor = impatient()
         usb.hold(phone, at: Gate())                     // never opened
         try plugIn()
         await monitor.tick(now: start)

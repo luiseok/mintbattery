@@ -81,20 +81,6 @@ struct MacMonitorTests {
             .map { $0.at.timeIntervalSince(start) }
     }
 
-    /// Makes one kind of write fail while everything else works, until `repair`.
-    private func breakWrites(_ operation: String, on table: String) throws {
-        try store.database.write {
-            try $0.execute(sql: """
-                CREATE TRIGGER broken_\(table) BEFORE \(operation) ON \(table)
-                BEGIN SELECT RAISE(ABORT, 'broken'); END
-                """)
-        }
-    }
-
-    private func repair(_ table: String) throws {
-        try store.database.write { try $0.execute(sql: "DROP TRIGGER broken_\(table)") }
-    }
-
     /// Starts `body` and returns once it has run up to its first suspension.
     private func started(_ body: @escaping @MainActor () async -> Void) async -> Task<Void, Never> {
         let (stream, continuation) = AsyncStream<Void>.makeStream()
@@ -527,9 +513,9 @@ struct MacMonitorTests {
         #expect(await minutesRead(storage, in: 0...20) == [0, 1, 3, 7, 15])
         // A reading that could not be saved counts the same.
         storage.value = Self.ssd(used: 2)
-        try breakWrites("INSERT", on: "storage_measurements")
+        try store.breakWrites(on: "storage_measurements")
         #expect(await minutesRead(storage, in: 21...130) == [31, 63, 123])
-        try repair("storage_measurements")
+        try store.repairWrites(on: "storage_measurements")
         #expect(await minutesRead(storage, in: 131...243) == [183, 243])
         storage.value = nil
         #expect(await minutesRead(storage, in: 244...306) == [303, 304, 306])
@@ -567,7 +553,7 @@ struct MacMonitorTests {
         await monitor.tick(now: start)
         battery.value = try Self.reading(serial: "TESTBATTERY02")
         osHealth.value = nil
-        try breakWrites("INSERT", on: "battery_measurements")
+        try store.breakWrites(on: "battery_measurements")
         await monitor.tick(now: after(5))
         #expect(try store.lastKnownOSHealth(of: Self.identity, batterySerial: nil)?.percent == 92)
         #expect(monitor.health == estimated(at: after(5)))
@@ -670,7 +656,7 @@ struct MacMonitorTests {
     }
 
     @Test func oneFailingCallDoesNotStopTheOthers() async throws {
-        try breakWrites("INSERT", on: "battery_measurements")
+        try store.breakWrites(on: "battery_measurements")
         await monitor.tick(now: start)
         #expect(try sampleTimes() == [0])
         #expect(try storageRows().count == 1)
@@ -679,16 +665,16 @@ struct MacMonitorTests {
         #expect(!monitor.isSavingFailing)
         await monitor.tick(now: after(120))
         #expect(monitor.isSavingFailing)            // although samples and the SSD were stored
-        try repair("battery_measurements")
+        try store.repairWrites(on: "battery_measurements")
         await monitor.tick(now: after(125))
         #expect(!monitor.isSavingFailing)
         #expect(try batteryRows().count == 1)
     }
 
     @Test func unsavedSampleIsTakenOnNextTick() async throws {
-        try breakWrites("INSERT", on: "battery_samples")
+        try store.breakWrites(on: "battery_samples")
         await monitor.tick(now: start)
-        try repair("battery_samples")
+        try store.repairWrites(on: "battery_samples")
         await monitor.tick(now: after(5))
         await monitor.tick(now: after(60))
         #expect(try sampleTimes() == [5])
@@ -697,13 +683,13 @@ struct MacMonitorTests {
     /// Everything else is saved many times between two attempts to save the SSD.
     @Test func failingStorageIsNotHiddenByOtherSaves() async throws {
         monitor.isVisible = true
-        try breakWrites("INSERT", on: "storage_measurements")
+        try store.breakWrites(on: "storage_measurements")
         for seconds in stride(from: 0.0, through: 240, by: 5) {
             await monitor.tick(now: after(seconds))
             #expect(monitor.isSavingFailing == (seconds >= 180), "after \(seconds) s")
         }
         #expect(storage.reads == 3)
-        try repair("storage_measurements")
+        try store.repairWrites(on: "storage_measurements")
         await monitor.tick(now: after(420))
         #expect(!monitor.isSavingFailing)
         #expect(try storageRows().count == 1)
@@ -726,10 +712,10 @@ struct MacMonitorTests {
             try store.recordSample(Self.reading(), of: Self.identity, at: after(seconds))
         }
         battery.value = nil
-        try breakWrites("DELETE", on: "battery_samples")
+        try store.breakWrites("DELETE", on: "battery_samples")
         await monitor.tick(now: start)
         #expect(try sampleTimes().count == 2)
-        try repair("battery_samples")
+        try store.repairWrites(on: "battery_samples")
         await monitor.tick(now: after(5))
         #expect(try sampleTimes() == [-60])
     }
