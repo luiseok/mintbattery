@@ -21,7 +21,11 @@ xcuserdata/
 *.dmg
 *.app
 
+# Libraries built by a script
+Vendor/
+
 # Signing and secrets
+Config/Local.xcconfig
 *.p8
 *.p12
 *.cer

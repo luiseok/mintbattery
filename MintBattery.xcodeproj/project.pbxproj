@@ -1,0 +1,337 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		4D4200000000000000000001 /* History in Frameworks */ = {isa = PBXBuildFile; productRef = 4D4200000000000000000002 /* History */; };
+		4D4200000000000000000003 /* Measurement in Frameworks */ = {isa = PBXBuildFile; productRef = 4D4200000000000000000004 /* Measurement */; };
+		4D4200000000000000000005 /* Monitoring in Frameworks */ = {isa = PBXBuildFile; productRef = 4D4200000000000000000006 /* Monitoring */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		4D4200000000000000000007 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4D4200000000000000000008 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4D4200000000000000000009;
+			remoteInfo = MintBattery;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		4D420000000000000000000A /* MintBattery.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MintBattery.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4D420000000000000000000B /* MintBatteryTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MintBatteryTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4D420000000000000000000C /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+		4D420000000000000000000D /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		4D420000000000000000000E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+		4D420000000000000000000F /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
+		4D4200000000000000000010 /* Tests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Tests.xcconfig; sourceTree = "<group>"; };
+		4D4200000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		4D4200000000000000000012 /* Local.xcconfig.example */ = {isa = PBXFileReference; lastKnownFileType = text; path = Local.xcconfig.example; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		4D4200000000000000000013 /* MintBattery */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = MintBattery;
+			sourceTree = "<group>";
+		};
+		4D4200000000000000000014 /* MintBatteryTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = MintBatteryTests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		4D4200000000000000000015 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4D4200000000000000000001 /* History in Frameworks */,
+				4D4200000000000000000003 /* Measurement in Frameworks */,
+				4D4200000000000000000005 /* Monitoring in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D4200000000000000000016 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4D4200000000000000000017 = {
+			isa = PBXGroup;
+			children = (
+				4D4200000000000000000013 /* MintBattery */,
+				4D4200000000000000000014 /* MintBatteryTests */,
+				4D4200000000000000000018 /* Config */,
+				4D4200000000000000000019 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		4D4200000000000000000018 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				4D420000000000000000000C /* Base.xcconfig */,
+				4D420000000000000000000D /* Debug.xcconfig */,
+				4D420000000000000000000E /* Release.xcconfig */,
+				4D420000000000000000000F /* App.xcconfig */,
+				4D4200000000000000000010 /* Tests.xcconfig */,
+				4D4200000000000000000012 /* Local.xcconfig.example */,
+				4D4200000000000000000011 /* Info.plist */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		4D4200000000000000000019 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				4D420000000000000000000A /* MintBattery.app */,
+				4D420000000000000000000B /* MintBatteryTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4D4200000000000000000009 /* MintBattery */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4D420000000000000000001A /* Build configuration list for PBXNativeTarget "MintBattery" */;
+			buildPhases = (
+				4D420000000000000000001B /* Sources */,
+				4D4200000000000000000015 /* Frameworks */,
+				4D420000000000000000001C /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4D4200000000000000000013 /* MintBattery */,
+			);
+			name = MintBattery;
+			packageProductDependencies = (
+				4D4200000000000000000002 /* History */,
+				4D4200000000000000000004 /* Measurement */,
+				4D4200000000000000000006 /* Monitoring */,
+			);
+			productName = MintBattery;
+			productReference = 4D420000000000000000000A /* MintBattery.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4D420000000000000000001E /* MintBatteryTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4D420000000000000000001F /* Build configuration list for PBXNativeTarget "MintBatteryTests" */;
+			buildPhases = (
+				4D4200000000000000000020 /* Sources */,
+				4D4200000000000000000016 /* Frameworks */,
+				4D4200000000000000000021 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4D420000000000000000001D /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				4D4200000000000000000014 /* MintBatteryTests */,
+			);
+			name = MintBatteryTests;
+			packageProductDependencies = (
+			);
+			productName = MintBatteryTests;
+			productReference = 4D420000000000000000000B /* MintBatteryTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		4D4200000000000000000008 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2730;
+				LastUpgradeCheck = 2730;
+				TargetAttributes = {
+					4D4200000000000000000009 = {
+						CreatedOnToolsVersion = 27.3;
+					};
+					4D420000000000000000001E = {
+						CreatedOnToolsVersion = 27.3;
+						TestTargetID = 4D4200000000000000000009;
+					};
+				};
+			};
+			buildConfigurationList = 4D4200000000000000000022 /* Build configuration list for PBXProject "MintBattery" */;
+			developmentRegion = ko;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				ko,
+				Base,
+			);
+			mainGroup = 4D4200000000000000000017;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				4D4200000000000000000023 /* XCLocalSwiftPackageReference "Packages/MintBatteryKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4D4200000000000000000019 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4D4200000000000000000009 /* MintBattery */,
+				4D420000000000000000001E /* MintBatteryTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		4D420000000000000000001C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D4200000000000000000021 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		4D420000000000000000001B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D4200000000000000000020 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		4D420000000000000000001D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4D4200000000000000000009 /* MintBattery */;
+			targetProxy = 4D4200000000000000000007 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		4D4200000000000000000024 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4D420000000000000000000D /* Debug.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		4D4200000000000000000025 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4D420000000000000000000E /* Release.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		4D4200000000000000000026 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4D420000000000000000000F /* App.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		4D4200000000000000000027 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4D420000000000000000000F /* App.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		4D4200000000000000000028 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4D4200000000000000000010 /* Tests.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		4D4200000000000000000029 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4D4200000000000000000010 /* Tests.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		4D4200000000000000000022 /* Build configuration list for PBXProject "MintBattery" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D4200000000000000000024 /* Debug */,
+				4D4200000000000000000025 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4D420000000000000000001A /* Build configuration list for PBXNativeTarget "MintBattery" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D4200000000000000000026 /* Debug */,
+				4D4200000000000000000027 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4D420000000000000000001F /* Build configuration list for PBXNativeTarget "MintBatteryTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D4200000000000000000028 /* Debug */,
+				4D4200000000000000000029 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		4D4200000000000000000023 /* XCLocalSwiftPackageReference "Packages/MintBatteryKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/MintBatteryKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4D4200000000000000000002 /* History */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = History;
+		};
+		4D4200000000000000000004 /* Measurement */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Measurement;
+		};
+		4D4200000000000000000006 /* Monitoring */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Monitoring;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 4D4200000000000000000008 /* Project object */;
+}

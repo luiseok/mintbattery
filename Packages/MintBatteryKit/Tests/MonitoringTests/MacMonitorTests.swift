@@ -324,8 +324,10 @@ struct MacMonitorTests {
         let tick = Task { await monitor.tick(now: after(hour)) }
         await gate.arrival()
         #expect(monitor.health == osValue(92, at: start))
+        #expect(!monitor.hasMeasured)               // the SSD is still to be read
         gate.open()
         await tick.value
+        #expect(monitor.hasMeasured)
         #expect(monitor.health == osValue(91, at: after(hour)))
     }
 

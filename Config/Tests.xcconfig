@@ -1,0 +1,6 @@
+// Settings of the test target. The tests run inside the app.
+
+PRODUCT_BUNDLE_IDENTIFIER = com.mintreborn.battery.tests
+TEST_HOST = $(BUILT_PRODUCTS_DIR)/MintBattery.app/Contents/MacOS/MintBattery
+BUNDLE_LOADER = $(TEST_HOST)
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks @loader_path/../Frameworks

@@ -1,0 +1,30 @@
+// Settings of the whole project. Debug.xcconfig and Release.xcconfig include this file.
+
+// DEVELOPMENT_TEAM, if this Mac has a signing certificate. See Local.xcconfig.example.
+#include? "Local.xcconfig"
+
+SDKROOT = macosx
+SUPPORTED_PLATFORMS = macosx
+MACOSX_DEPLOYMENT_TARGET = 14.0
+ARCHS = arm64
+
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+PRODUCT_NAME = $(TARGET_NAME)
+GENERATE_INFOPLIST_FILE = YES
+
+SWIFT_VERSION = 6.0
+SWIFT_EMIT_LOC_STRINGS = YES
+LOCALIZATION_PREFERS_STRING_CATALOGS = YES
+CLANG_ENABLE_MODULES = YES
+ENABLE_USER_SCRIPT_SANDBOXING = YES
+DEAD_CODE_STRIPPING = YES
+
+// USB devices cannot be reached from the sandbox.
+ENABLE_APP_SANDBOX = NO
+ENABLE_HARDENED_RUNTIME = YES
+
+// With a team: its Apple Development certificate. Without one: ad hoc.
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = $(IDENTITY_FOR_TEAM_$(DEVELOPMENT_TEAM:default=NONE):default=Apple Development)
+IDENTITY_FOR_TEAM_NONE = -

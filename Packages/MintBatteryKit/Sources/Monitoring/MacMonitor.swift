@@ -21,6 +21,8 @@ public struct HealthValue: Equatable, Sendable {
     public private(set) var hasBattery: Bool?
     public private(set) var health: HealthValue?
     public private(set) var storage: StorageReading?
+    /// Whether the first measurement has finished. Until then, a missing value may still come.
+    public private(set) var hasMeasured = false
     /// Goes up whenever something was stored: the sign to query the history again.
     public private(set) var historyRevision = 0
     /// Saving something, such as the samples, failed three times in a row.
@@ -189,6 +191,7 @@ public struct HealthValue: Equatable, Sendable {
             }
             if succeeded { storageSchedule.succeeded(at: now, next: 3_600) } else { storageSchedule.failed(at: now) }
         }
+        hasMeasured = true
     }
 
     /// Shows the last value the OS reported before the app started. It is looked up every time,

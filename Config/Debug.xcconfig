@@ -1,0 +1,12 @@
+#include "Base.xcconfig"
+
+ONLY_ACTIVE_ARCH = YES
+ENABLE_TESTABILITY = YES
+DEBUG_INFORMATION_FORMAT = dwarf
+GCC_OPTIMIZATION_LEVEL = 0
+SWIFT_OPTIMIZATION_LEVEL = -Onone
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG $(inherited)
+
+// An app signed ad hoc could not load bundled libraries under the Hardened Runtime.
+ENABLE_HARDENED_RUNTIME = $(HARDENED_FOR_TEAM_$(DEVELOPMENT_TEAM:default=NONE):default=YES)
+HARDENED_FOR_TEAM_NONE = NO
