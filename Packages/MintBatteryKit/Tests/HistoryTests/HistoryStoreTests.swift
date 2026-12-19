@@ -167,9 +167,14 @@ struct HistoryStoreTests {
         }
         try store.recordBattery(Sample.battery(), of: identity, at: start)
         try store.recordStorage(Sample.storage(), of: identity, at: start)
+        // Its marketing name is filled in from its model.
+        let phone = DeviceIdentity(kind: .iphone, serial: "TESTDEVICE02", hardwareModel: "iPhone16,1", osVersion: "26.1")
+        try store.recordBattery(Sample.battery(), of: phone, at: start)
         try store.close()
 
         let bytes = try Data(contentsOf: folder.database)
+        #expect(bytes.range(of: Data("iPhone16,1".utf8)) != nil)
+        #expect(bytes.range(of: Data("iPhone 15 Pro".utf8)) == nil)
         #expect(bytes.range(of: Data("TESTDEVICE01".utf8)) != nil)
         #expect(bytes.range(of: Data("홍길동".utf8)) == nil)
         #expect(bytes.range(of: Data("TESTMARKETINGNAME".utf8)) == nil)

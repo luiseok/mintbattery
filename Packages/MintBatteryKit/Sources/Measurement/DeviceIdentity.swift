@@ -15,6 +15,7 @@ public struct DeviceIdentity: Equatable, Sendable {
     public var storageBytes: Int64?
     public var osVersion: String
 
+    /// Without a marketing name, the one of the hardware model is used if it is known.
     public init(
         kind: DeviceKind, serial: String? = nil, hardwareModel: String, marketingName: String? = nil,
         deviceName: String? = nil, chip: String? = nil, memoryBytes: Int64? = nil,
@@ -23,7 +24,7 @@ public struct DeviceIdentity: Equatable, Sendable {
         self.kind = kind
         self.serial = serial
         self.hardwareModel = hardwareModel
-        self.marketingName = marketingName
+        self.marketingName = marketingName ?? Self.marketingName(of: hardwareModel)
         self.deviceName = deviceName
         self.chip = chip
         self.memoryBytes = memoryBytes

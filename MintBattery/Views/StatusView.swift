@@ -185,9 +185,7 @@ private struct DeviceSection: View {
 
     var body: some View {
         Section("기기 정보") {
-            if let name = identity.marketingName ?? DeviceNaming.marketingName(identity.hardwareModel) {
-                ValueRow("모델", name)
-            }
+            if let name = identity.marketingName { ValueRow("모델", name) }
             if !identity.hardwareModel.isEmpty { ValueRow("모델 식별자", identity.hardwareModel) }
             if let chip = identity.chip { ValueRow("칩", chip) }
             if let memory = identity.memoryBytes { ValueRow("메모리", Formatting.memory(memory)) }

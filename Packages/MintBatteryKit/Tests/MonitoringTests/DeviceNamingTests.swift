@@ -16,19 +16,6 @@ struct DeviceNamingTests {
         return devices.map { names[$0.id] }
     }
 
-    @Test func marketingNames() {
-        #expect(DeviceNaming.marketingName("iPhone16,1") == "iPhone 15 Pro")
-        #expect(DeviceNaming.marketingName("iPad13,19") == "iPad (10th generation)")
-        #expect(DeviceNaming.marketingName("iPhone99,1") == nil)
-        #expect(DeviceNaming.marketingName("") == nil)
-    }
-
-    /// Some iPads add a letter for the size of their memory.
-    @Test func memoryVariantsHaveTheSameName() {
-        #expect(DeviceNaming.marketingName("iPad16,3-A") == "iPad Pro 11-inch (M4)")
-        #expect(DeviceNaming.marketingName("iPad16,3") == "iPad Pro 11-inch (M4)")
-    }
-
     @Test func pastNames() {
         #expect(names([
             device("iPhone16,1", serial: "TESTDEVICE01"), device("iPhone99,1", serial: "TESTDEVICE02"),

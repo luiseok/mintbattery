@@ -84,7 +84,7 @@ enum DetailTab: Hashable { case status, history, analysis }
         guard let identity = device.identity else {
             return recorded?.device(knownAs: device.id)?.name ?? String(localized: "iPhone 또는 iPad")
         }
-        return identity.deviceName ?? DeviceNaming.marketingName(identity.hardwareModel) ?? identity.hardwareModel
+        return identity.deviceName ?? identity.marketingName ?? identity.hardwareModel
     }
 
     /// Without a usable store the app still measures, but records nothing.
