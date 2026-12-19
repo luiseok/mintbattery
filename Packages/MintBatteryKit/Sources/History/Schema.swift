@@ -1,0 +1,76 @@
+import GRDB
+
+/// Conventions for every table:
+/// - times are whole milliseconds since 1970-01-01 UTC, UUIDs are uppercase text
+/// - NULL means the value could not be read
+/// - `seq` is the order of recording, which the clock cannot change
+enum Schema {
+    /// Never edit a migration that has shipped; add a new one.
+    static let migrator: DatabaseMigrator = {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v1") { try $0.execute(sql: v1) }
+        return migrator
+    }()
+
+    private static let v1 = """
+        CREATE TABLE devices (
+            id TEXT NOT NULL PRIMARY KEY,
+            kind TEXT NOT NULL CHECK (kind IN ('mac', 'iphone', 'ipad')),
+            serial TEXT NOT NULL UNIQUE CHECK (trim(serial) <> ''),
+            hardware_model TEXT,
+            chip TEXT,
+            memory_bytes INTEGER CHECK (memory_bytes > 0),
+            storage_bytes INTEGER CHECK (storage_bytes > 0),
+            first_seen_at INTEGER NOT NULL,
+            last_seen_at INTEGER NOT NULL CHECK (last_seen_at >= first_seen_at)
+        ) STRICT;
+
+        CREATE TABLE battery_measurements (
+            seq INTEGER PRIMARY KEY,
+            id TEXT NOT NULL UNIQUE,
+            device_id TEXT NOT NULL REFERENCES devices (id) ON DELETE CASCADE,
+            measured_at INTEGER NOT NULL,
+            cycle_count INTEGER CHECK (cycle_count >= 0),
+            os_health_percent INTEGER CHECK (os_health_percent BETWEEN 1 AND 100),
+            estimated_health_percent REAL CHECK (estimated_health_percent > 0),
+            full_charge_capacity_mah INTEGER CHECK (full_charge_capacity_mah > 0),
+            nominal_capacity_mah INTEGER CHECK (nominal_capacity_mah > 0),
+            design_capacity_mah INTEGER CHECK (design_capacity_mah > 0),
+            battery_serial TEXT,
+            source TEXT NOT NULL CHECK (source IN ('mac_local', 'usb_ios')),
+            os_version TEXT NOT NULL,
+            app_version TEXT NOT NULL
+        ) STRICT;
+        CREATE INDEX battery_measurements_by_device ON battery_measurements (device_id);
+        CREATE INDEX battery_measurements_by_time ON battery_measurements (device_id, measured_at);
+
+        CREATE TABLE storage_measurements (
+            seq INTEGER PRIMARY KEY,
+            id TEXT NOT NULL UNIQUE,
+            device_id TEXT NOT NULL REFERENCES devices (id) ON DELETE CASCADE,
+            measured_at INTEGER NOT NULL,
+            percentage_used INTEGER NOT NULL CHECK (percentage_used >= 0),
+            bytes_written INTEGER NOT NULL CHECK (bytes_written >= 0),
+            bytes_read INTEGER NOT NULL CHECK (bytes_read >= 0),
+            power_cycles INTEGER NOT NULL CHECK (power_cycles >= 0),
+            power_on_hours INTEGER NOT NULL CHECK (power_on_hours >= 0),
+            model TEXT,
+            manufacturer TEXT,
+            os_version TEXT NOT NULL,
+            app_version TEXT NOT NULL
+        ) STRICT;
+        CREATE INDEX storage_measurements_by_device ON storage_measurements (device_id);
+        CREATE INDEX storage_measurements_by_time ON storage_measurements (device_id, measured_at);
+
+        CREATE TABLE battery_samples (
+            seq INTEGER PRIMARY KEY,
+            device_id TEXT NOT NULL REFERENCES devices (id) ON DELETE CASCADE,
+            measured_at INTEGER NOT NULL,
+            voltage_mv INTEGER CHECK (voltage_mv > 0),
+            amperage_ma INTEGER,
+            charge_percent INTEGER CHECK (charge_percent BETWEEN 0 AND 100)
+        ) STRICT;
+        CREATE INDEX battery_samples_by_time ON battery_samples (device_id, measured_at);
+        CREATE INDEX battery_samples_by_age ON battery_samples (measured_at);
+        """
+}
