@@ -18,6 +18,8 @@ if [ ! -d "$folder" ]; then
     echo "error: there is no folder $folder. Run Scripts/build-usb-libs.sh to build the libraries." >&2
     exit 1
 fi
+# find does not follow the folder itself if it is a link.
+folder=$(cd "$folder" && pwd -P)
 
 problems=0
 problem() {
@@ -104,7 +106,7 @@ script=$(dirname "$0")/build-usb-libs.sh
 # The files are published with the app. A path of the Mac that built them tells about its owner, and
 # on another Mac somebody else could put a file there.
 # grep exits with 1 if it finds nothing, and with more if it could not read everything.
-lines=$(LC_ALL=C grep -raoE '(/opt/homebrew|/usr/local|/Users/|/Volumes/|/private/tmp/|/private/var/|/var/folders/)[[:print:]]*' "$folder") ||
+lines=$(LC_ALL=C grep -raoE '(/opt/homebrew|/opt/local/|/usr/local|/Users/|/Volumes/|/tmp/|/var/tmp/|/private/var/|/var/folders/)[[:print:]]*' "$folder") ||
     [ $? -eq 1 ] || problem "Not all files in $folder could be read and searched for local paths."
 while IFS= read -r line; do
     [ -n "$line" ] || continue

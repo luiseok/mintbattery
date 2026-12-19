@@ -209,5 +209,9 @@ mkdir -p "${vendor%/*}"
 # An interruption between these lines would lose the old folder.
 trap '' HUP INT TERM
 if [ -e "$vendor" ]; then mv "$vendor" "$new/old"; fi
-mv "$new/Vendor" "$vendor"
+if ! mv "$new/Vendor" "$vendor"; then
+    rm -rf "$vendor"
+    if [ -e "$new/old" ]; then mv "$new/old" "$vendor"; fi
+    fail "The libraries could not be moved to $vendor."
+fi
 say "The libraries are in ${vendor#"$root"/}"
