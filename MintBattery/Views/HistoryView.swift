@@ -18,7 +18,11 @@ struct HistoryView: View {
         Group {
             switch query.state {
             case .loading: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .failed: ReadFailure { attempt += 1 }
+            case .failed:
+                ReadFailure {
+                    query.showProgress()
+                    attempt += 1
+                }
             case .loaded(let content): form(content)
             }
         }

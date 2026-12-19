@@ -23,7 +23,7 @@ public struct HealthValue: Equatable, Sendable {
     public private(set) var health: HealthValue?
     /// The condition macOS last reported for the current battery in this run. Kept when a
     /// later read fails; nil while the battery cannot be read.
-    public private(set) var condition: BatteryCondition?
+    public var condition: BatteryCondition? { battery == nil ? nil : osCondition }
     public private(set) var storage: StorageReading?
     /// Whether the first measurement has finished. Until then, a missing value may still come.
     public private(set) var hasMeasured = false
@@ -99,6 +99,16 @@ public struct HealthValue: Equatable, Sendable {
         await task.value
     }
 
+    /// Call this after the records of this Mac were deleted. Records everything again at once,
+    /// because the next reading of the SSD can be an hour away.
+    public func startNewHistory(now: Date) async {
+        historyRevision += 1
+        // What is running may have saved its values before the deletion.
+        while let running = measuringNow ?? ticking { await running.value }
+        sampleSchedule = Schedule()
+        await measureNow(now: now)
+    }
+
     /// Ticks every 5 seconds while visible and every 60 seconds otherwise, until cancelled.
     public func run() async {
         // Without this, App Nap would delay the ticks of an app without a visible window.
@@ -151,10 +161,8 @@ public struct HealthValue: Equatable, Sendable {
         if let reading {
             noteChanges(in: reading)
             if let osHealth { health = osHealth }
-            condition = osCondition
         } else {
             health = nil
-            condition = nil
         }
 
         // Before this tick's sample, whose time may be wrong; see `pruneSamples`.
@@ -179,7 +187,7 @@ public struct HealthValue: Equatable, Sendable {
                 let values = await osHealthReader.readHealth()
                 if values.percent == nil, Task.isCancelled { return }   // Unknown rather than unreadable: stays due.
                 attemptedCondition = values.condition
-                if let read = values.condition { osCondition = read; condition = read }
+                if let read = values.condition { osCondition = read }
                 // Without a percentage the read counts as failed, even with a condition.
                 if let percent = values.percent {
                     osHealthSchedule.succeeded(at: now, next: 3_600)
@@ -235,7 +243,6 @@ public struct HealthValue: Equatable, Sendable {
             health = nil
             osCondition = nil
             attemptedCondition = nil
-            condition = nil
             osHealthSchedule = Schedule()
         }
         if Self.isChange(reading.cycleCount, from: &cycleCount) { osHealthSchedule = Schedule() }

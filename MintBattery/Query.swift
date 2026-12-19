@@ -9,11 +9,23 @@ import Observation
     /// Views are not updated for an equal state: `Observable` compares what is `Equatable`.
     private(set) var state = State.loading
     private var newestRead = 0
+    private var progressEnds = ContinuousClock.now
+
+    /// Long enough to be noticed.
+    static var shortestProgress: Duration { .milliseconds(500) }
+
+    /// For a button that reads again: a second failure would otherwise look as if it did nothing.
+    /// Shows progress until the next read has ended.
+    func showProgress() {
+        state = .loading
+        progressEnds = .now + Self.shortestProgress
+    }
 
     func run(_ read: @escaping @Sendable () throws -> Value) async {
         newestRead += 1
         let number = newestRead
         let value = try? await Self.offMainActor(read)
+        try? await Task.sleep(until: progressEnds, clock: .continuous)
         guard number == newestRead else { return }
         state = value.map(State.loaded) ?? .failed
     }

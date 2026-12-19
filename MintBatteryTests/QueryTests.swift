@@ -87,4 +87,20 @@ extension Query {
         #expect(await !publishes { throw Unreadable() })
         #expect(await publishes { 2 })
     }
+
+    /// A second failure would otherwise look as if the button did nothing.
+    @Test func retryShowsProgress() async {
+        await query.run { throw Unreadable() }
+        let pressed = ContinuousClock.now
+        query.showProgress()
+        #expect(query.isLoading)
+        await query.run { throw Unreadable() }
+        #expect(query.hasFailed)
+        #expect(ContinuousClock.now - pressed >= Query<Int>.shortestProgress)
+
+        let later = ContinuousClock.now
+        await query.run { 1 }
+        #expect(query.value == 1)
+        #expect(ContinuousClock.now - later < Query<Int>.shortestProgress)
+    }
 }

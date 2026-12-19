@@ -47,14 +47,22 @@ private struct HeldStorage: StorageReadingSource {
         #expect(Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String == "MintBattery")
     }
 
-    @Test func onlyAnEarlierCopyIsActivated() {
-        let start = Date(timeIntervalSince1970: 1_800_000_000)
-        #expect(AppModel.isEarlier(start, than: start.addingTimeInterval(1)))
-        #expect(!AppModel.isEarlier(start.addingTimeInterval(1), than: start))
-        // A copy started without LaunchServices has no launch date.
-        #expect(AppModel.isEarlier(nil, than: start))
-        #expect(AppModel.isEarlier(start, than: nil))
-        #expect(AppModel.isEarlier(nil, than: nil))
+    /// Of two copies exactly one must quit, whatever is known about them.
+    @Test func onlyTheLaterCopyQuits() {
+        func copy(_ seconds: TimeInterval?, _ processID: pid_t) -> AppModel.Copy {
+            AppModel.Copy(
+                launchDate: seconds.map { Date(timeIntervalSince1970: 1_800_000_000 + $0) }, processID: processID)
+        }
+        let pairs = [
+            (copy(0, 20), copy(1, 10)),         // the dates decide
+            (copy(0, 10), copy(0, 20)),         // equal
+            (copy(nil, 10), copy(nil, 20)),     // missing
+            (copy(nil, 10), copy(0, 20)), (copy(0, 10), copy(nil, 20)),
+        ]
+        for (earlier, later) in pairs {
+            #expect(AppModel.isEarlier(earlier, than: later))
+            #expect(!AppModel.isEarlier(later, than: earlier))
+        }
     }
 
     @Test func monitorFollowsTheWindow() {
@@ -64,6 +72,23 @@ private struct HeldStorage: StorageReadingSource {
         #expect(model.mac.isVisible)
         model.isWindowVisible = false
         #expect(!model.mac.isVisible)
+    }
+
+    @Test func monitorFollowsThePopup() {
+        let model = AppModel { try .inMemory(appVersion: "1.0.0") }
+        model.isPopupOpen = true
+        #expect(model.mac.isVisible)
+        #expect(model.revisionToShow == nil)    // the popup shows nothing of the history
+        model.isWindowVisible = true
+        model.isPopupOpen = false
+        #expect(model.mac.isVisible)
+        model.isWindowVisible = false
+        #expect(!model.mac.isVisible)
+    }
+
+    /// No Dock icon may appear before it is known whether the app was started at login.
+    @Test func startsWithoutADockIcon() {
+        #expect(Bundle.main.infoDictionary?["LSUIElement"] as? Bool == true)
     }
 
     @Test func analysisNeedsABattery() async {

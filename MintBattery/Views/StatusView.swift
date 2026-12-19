@@ -25,16 +25,11 @@ struct StatusView: View {
 
     @ViewBuilder private var battery: some View {
         if mac.hasBattery == false {
-            Text("이 Mac에는 배터리가 없습니다.").foregroundStyle(.secondary)
+            NoBatteryText()
         } else if mac.hasBattery == nil && !mac.hasMeasured {
             ReadingRow()
         } else {
-            HStack(alignment: .top) {
-                Metric(
-                    title: "성능 상태", value: mac.health.map { Formatting.health($0) },
-                    isReading: !mac.hasMeasured)
-                Metric(title: "사이클", value: mac.battery?.cycleCount.map { Formatting.times($0) })
-            }
+            MainValues(mac: mac)
             if let battery = mac.battery, let full = battery.fullChargeCapacityMAh {
                 ValueRow("측정 용량", Formatting.capacity(full, design: battery.designCapacityMAh))
             }
@@ -90,7 +85,23 @@ struct StatusView: View {
     }
 }
 
-/// One of the two values that matter most. They are never hidden, even when unreadable.
+struct NoBatteryText: View {
+    var body: some View { Text("이 Mac에는 배터리가 없습니다.").foregroundStyle(.secondary) }
+}
+
+/// The two values that matter most. They are never hidden, even when unreadable.
+struct MainValues: View {
+    let mac: MacMonitor
+
+    var body: some View {
+        HStack(alignment: .top) {
+            Metric(
+                title: "성능 상태", value: mac.health.map { Formatting.health($0) }, isReading: !mac.hasMeasured)
+            Metric(title: "사이클", value: mac.battery?.cycleCount.map { Formatting.times($0) })
+        }
+    }
+}
+
 private struct Metric: View {
     let title: LocalizedStringKey
     let value: String?
@@ -126,7 +137,7 @@ private struct ValueRow: View {
     }
 }
 
-private struct ReadingRow: View {
+struct ReadingRow: View {
     var body: some View {
         HStack {
             ProgressView().controlSize(.small).accessibilityHidden(true)

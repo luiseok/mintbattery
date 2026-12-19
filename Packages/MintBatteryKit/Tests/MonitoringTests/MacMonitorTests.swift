@@ -154,6 +154,41 @@ struct MacMonitorTests {
         #expect(monitor.health == osValue(92, at: after(3_600)))
     }
 
+    // MARK: - Deleted records
+
+    @Test func newHistoryStartsAtOnce() async throws {
+        await monitor.tick(now: start)
+        try store.deleteDevice(id: deviceID())
+        let revision = monitor.historyRevision
+        await monitor.startNewHistory(now: after(5))
+        #expect(monitor.historyRevision > revision)
+        #expect(try batteryRows().map(\.measuredAt) == [after(5)])
+        #expect(try storageRows().map(\.measuredAt) == [after(5)])
+        #expect(try sampleTimes() == [5])
+    }
+
+    /// Whoever shows the history must drop the deleted one even if nothing can be recorded.
+    @Test func deletedHistoryIsNoticedWithoutANewOne() async throws {
+        await monitor.tick(now: start)
+        try store.close()
+        await monitor.startNewHistory(now: after(5))
+        #expect(monitor.historyRevision == 2)
+    }
+
+    /// A measurement that was running may have saved its values before the deletion.
+    @Test func newHistoryDoesNotShareARunningMeasurement() async throws {
+        let gate = Gate()
+        osHealth.gate = gate
+        let running = Task { await monitor.measureNow(now: start) }
+        await gate.arrival()
+        osHealth.gate = nil
+        let restarting = await started { await monitor.startNewHistory(now: after(5)) }
+        gate.open()
+        await running.value
+        await restarting.value
+        #expect(reads == [2, 2, 2])
+    }
+
     // MARK: - Battery condition
 
     @Test func conditionIsShownAndRecorded() async throws {

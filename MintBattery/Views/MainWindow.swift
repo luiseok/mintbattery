@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MainWindow: View {
     @Bindable var model: AppModel
+    let settings: AppSettings
 
     var body: some View {
         NavigationSplitView {
@@ -29,7 +30,6 @@ struct MainWindow: View {
         }
         .frame(minWidth: 620, minHeight: 360)   // the history tab beside the widest sidebar needs 605
         .background(WindowVisibility { model.isWindowVisible = $0 })
-        .onDisappear { model.isWindowVisible = false }
     }
 
     /// The history and the analysis need the store. Without it they say why they are empty.
@@ -52,6 +52,9 @@ struct MainWindow: View {
             if model.tab == .status { NoticeBar(text: text) }
         } else if model.mac.isSavingFailing {
             NoticeBar(text: Self.cannotSave)
+        } else if settings.needsFirstRunNotice && settings.showsMenuBarItem {
+            NoticeBar(text: "창을 닫아도 메뉴 막대에서 계속 기록합니다.", isWarning: false) { settings.endFirstRunNotice() }
+                .onAppear { settings.firstRunNoticeAppeared() }
         }
     }
 
@@ -68,7 +71,7 @@ extension AppModel.StoreState {
     }
 
     /// Instead of what the store would have given.
-    @MainActor fileprivate var tabText: LocalizedStringKey? {
+    @MainActor var tabText: LocalizedStringKey? {
         self == .unavailable ? "기록을 열 수 없습니다. 측정은 계속됩니다." : notice
     }
 }
@@ -84,8 +87,9 @@ extension DetailTab {
 }
 
 /// Reports whether any part of the window can be seen: not while it is minimized, hidden,
-/// covered or on another space.
-private struct WindowVisibility: NSViewRepresentable {
+/// covered or on another space. A window that was closed and is opened again keeps its views, so
+/// only its own notifications count.
+struct WindowVisibility: NSViewRepresentable {
     let onChange: @MainActor (Bool) -> Void
 
     func makeNSView(context: Context) -> Probe { Probe(onChange: onChange) }
@@ -116,6 +120,24 @@ private struct WindowVisibility: NSViewRepresentable {
 
 private struct NoticeBar: View {
     let text: LocalizedStringKey
+    var isWarning = true
+    var onConfirm: (() -> Void)?
+
+    var body: some View {
+        HStack {
+            if isWarning { WarningLabel(text: text) } else { Text(text) }
+            Spacer()
+            if let onConfirm { Button("확인", action: onConfirm) }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+struct WarningLabel: View {
+    let text: LocalizedStringKey
 
     var body: some View {
         Label {
@@ -125,10 +147,5 @@ private struct NoticeBar: View {
                 .foregroundStyle(.yellow)
                 .accessibilityHidden(true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
     }
 }

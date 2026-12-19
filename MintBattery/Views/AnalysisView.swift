@@ -35,7 +35,11 @@ struct AnalysisView: View {
             }
             switch query.state {
             case .loading: ProgressView().frame(maxWidth: .infinity)
-            case .failed: ReadFailure { attempt += 1 }
+            case .failed:
+                ReadFailure {
+                    query.showProgress()
+                    attempt += 1
+                }
             case .loaded(let content):
                 Group {
                     section(.voltage, content.voltage, in: content)

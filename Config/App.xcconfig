@@ -12,3 +12,5 @@ INFOPLIST_FILE = Config/Info.plist
 // The name of the file. InfoPlist.xcstrings has the Korean name.
 INFOPLIST_KEY_CFBundleDisplayName = $(PRODUCT_NAME)
 INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.utilities
+// The Dock icon comes with the first window: there is none after a launch at login.
+INFOPLIST_KEY_LSUIElement = YES
