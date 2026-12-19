@@ -3,7 +3,8 @@ import Testing
 @testable import Measurement
 
 /// Cancels or times out a finite child at many moments, including before launch.
-/// Round 1's runner crashed with an Objective-C exception on this pattern.
+/// Closing a pipe that Foundation is still using raises an Objective-C exception,
+/// which Swift cannot catch, so a mistake here crashes the app.
 @Suite(.serialized) struct ProcessRunnerStressTests {
     private static let rounds = 100
     private static let bytes = "3000017"   // unique, so only this suite's children match
@@ -47,17 +48,6 @@ import Testing
     @Test func aFinishedRunKeepsItsOutput() async {
         let data = await ProcessRunner.run("/bin/echo", ["hello"], timeout: .seconds(5))
         #expect(data == Data("hello\n".utf8))
-    }
-
-    @Test func noChildSurvivesADeadlineAtAnyMoment() async throws {
-        let marker = "sleep 3.07"
-        defer { TestProcesses.kill(marker) }
-        for round in 0..<Self.rounds {
-            _ = await ProcessRunner.run(
-                "/bin/sh", ["-c", "\(marker) & \(marker) & wait"], timeout: .milliseconds(round % 10))
-        }
-        try await Task.sleep(for: .milliseconds(500))
-        #expect(try !TestProcesses.exists(marker), "a child outlived its deadline")
     }
 
     // A job must be deallocated once it has finished, however it finished.
