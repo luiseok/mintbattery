@@ -36,6 +36,7 @@ xcuserdata/
 
 # Local databases and diagnostics (may contain serial numbers)
 *.sqlite
+*.sqlite-journal
 *.sqlite-shm
 *.sqlite-wal
 *.ips

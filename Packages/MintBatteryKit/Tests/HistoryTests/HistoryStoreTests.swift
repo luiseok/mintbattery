@@ -203,6 +203,34 @@ struct HistoryStoreTests {
         #expect(try store.recordBattery(old, of: Sample.mac(), at: after(300)))
     }
 
+    /// One recorded row: the battery serial and OS health it was read with.
+    private typealias BatteryRow = (serial: String?, health: Int?)
+
+    /// The OS health known after recording `rows`, each with a new cycle count.
+    private func healthKnown(after rows: [BatteryRow]) throws -> Int? {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        for (index, row) in rows.enumerated() {
+            let reading = try Sample.battery {
+                $0.batterySerial = row.serial
+                $0.osHealthPercent = row.health
+                $0.cycleCount = index
+            }
+            #expect(try store.recordBattery(reading, of: Sample.mac(), at: after(Double(index))))
+        }
+        return try store.lastKnownOSHealth(serial: "TESTDEVICE01")?.percent
+    }
+
+    @Test func rowsBetweenTwoBatteriesBelongToNeither() throws {
+        let (a, b) = ("TESTBATTERY01", "TESTBATTERY02")
+        #expect(try healthKnown(after: [(a, 79), (nil, 78), (b, nil)]) == nil)
+        #expect(try healthKnown(after: [(a, 79), (nil, 78), (b, nil), (nil, 77)]) == 77)
+        #expect(try healthKnown(after: [(a, 79), (nil, 78), (b, 100), (nil, 99), (a, nil)]) == nil)
+        #expect(try healthKnown(after: [(a, 79), (nil, 78), (b, 100), (nil, 99), (a, 76), (a, nil)]) == 76)
+        // Without a replacement every row counts.
+        #expect(try healthKnown(after: [(nil, 78), (a, nil)]) == 78)
+        #expect(try healthKnown(after: [(nil, 78), (nil, nil)]) == 78)
+    }
+
     @Test func emptyReadingOnlyUpdatesTheDevice() throws {
         let store = try HistoryStore.inMemory(appVersion: "1.0.0")
         let empty = try #require(
@@ -349,6 +377,73 @@ struct HistoryStoreTests {
         #expect(device.memoryBytes == 1 && device.storageBytes == 1)
     }
 
+    @Test func wrongFutureClockDoesNotStayInTheDeviceRow() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        func seen(at date: Date) throws -> [Date] {
+            try store.recordBattery(Sample.battery(), of: Sample.mac(), at: date)
+            let device = try #require(try store.devices().first)
+            return [device.firstSeenAt, device.lastSeenAt]
+        }
+        // The first run already had the wrong clock.
+        #expect(try seen(at: after(200 * day)) == [after(200 * day), after(200 * day)])
+        #expect(try seen(at: after(199 * day + 1)) == [after(200 * day), after(200 * day)])
+        #expect(try seen(at: start) == [start, start])
+        // A wrong clock later on leaves the first time alone.
+        #expect(try seen(at: after(300 * day)) == [start, after(300 * day)])
+        #expect(try seen(at: after(299 * day)) == [start, after(299 * day)])
+        #expect(try seen(at: after(day)) == [start, after(day)])
+    }
+
+    @Test func sameSerialOfAnotherKindChangesNothing() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        try store.recordBattery(Sample.battery(), of: Sample.mac(), at: start)
+        let before = (try store.devices(), try rowCounts(store))
+        let phone = DeviceIdentity(
+            kind: .iphone, serial: "TESTDEVICE01", hardwareModel: "iPhone16,1", osVersion: "27.0")
+        #expect(try !store.recordBattery(Sample.battery { $0.cycleCount = 1 }, of: phone, at: after(2 * day)))
+        #expect(try !store.recordStorage(Sample.storage(), of: phone, at: after(2 * day)))
+        #expect(try store.devices() == before.0)
+        #expect(try rowCounts(store) == before.1)
+    }
+
+    @Test func overlongTextCountsAsUnread() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        // The limits are in bytes: each of these characters takes three.
+        let (serial, longSerial) = (String(repeating: "가", count: 21) + "1", String(repeating: "가", count: 21) + "12")
+        let (text, longText) = (String(repeating: "가", count: 42) + "12", String(repeating: "가", count: 43))
+
+        #expect(try !store.recordBattery(Sample.battery(), of: Sample.mac(serial: longSerial), at: start))
+        #expect(try store.devices().isEmpty)
+
+        let fitting = Sample.mac(serial: " \(serial) ") {
+            $0.hardwareModel = text
+            $0.chip = text
+            $0.osVersion = text
+        }
+        #expect(try store.recordBattery(Sample.battery { $0.batterySerial = serial }, of: fitting, at: start))
+        #expect(try store.recordStorage(Sample.storage { $0.model = text; $0.manufacturer = text }, of: fitting, at: start))
+        let overlong = Sample.mac(serial: serial) {
+            $0.hardwareModel = longText
+            $0.chip = longText
+            $0.osVersion = longText
+        }
+        // An overlong battery serial is not a change.
+        #expect(try !store.recordBattery(Sample.battery { $0.batterySerial = longSerial }, of: overlong, at: after(60)))
+        #expect(try store.recordBattery(Sample.battery { $0.batterySerial = longSerial }, of: overlong, at: after(day)))
+        #expect(try store.recordStorage(
+            Sample.storage { $0.model = longText; $0.manufacturer = longText }, of: overlong, at: after(day)))
+
+        let device = try #require(try store.devices().first)
+        #expect(device.serial == serial && device.hardwareModel == text && device.chip == text)
+        let battery = try store.batteryHistory(deviceID: device.id)
+        #expect(battery.map(\.batterySerial) == [serial, nil])
+        #expect(battery.map(\.osVersion) == [text, String(repeating: "가", count: 42)])
+        let storage = try store.storageHistory(deviceID: device.id)
+        #expect(storage.map(\.reading.model) == [text, nil])
+        #expect(storage.map(\.reading.manufacturer) == [text, nil])
+        #expect(storage.map(\.osVersion) == battery.map(\.osVersion))
+    }
+
     // MARK: - Deletion
 
     @Test func deletingADeviceRemovesEverything() throws {
@@ -412,6 +507,56 @@ struct HistoryStoreTests {
         let bytes = try Data(contentsOf: folder.database)
         #expect(bytes.range(of: Data("TESTGONE".utf8)) == nil)
         #expect(bytes.range(of: Data("TESTKEPT".utf8)) != nil)
+    }
+
+    @Test func unfinishedCleanUpIsCompletedWhenOpening() throws {
+        let folder = try TemporaryFolder()
+        let store = try folder.store()
+        for serial in ["TESTDEVICE01", "TESTDEVICE02"] {
+            try store.recordBattery(Sample.battery(), of: Sample.mac(serial: serial), at: start)
+        }
+        func isMarked(_ store: HistoryStore) throws -> Bool {
+            try store.database.read { try Int.fetchOne($0, sql: "PRAGMA application_id") } != 0
+        }
+        #expect(try !isMarked(store))
+
+        // Another program starts reading between the deletion and the clean-up.
+        var configuration = Configuration()
+        configuration.allowsUnsafeTransactions = true
+        let reader = try DatabaseQueue(path: folder.database.path, configuration: configuration)
+        let blocker = CommitObserver {
+            try? reader.writeWithoutTransaction { try $0.execute(sql: "BEGIN; SELECT * FROM devices") }
+        }
+        store.database.add(transactionObserver: blocker, extent: .nextTransaction)
+        let id = try #require(try store.devices().first { $0.serial == "TESTDEVICE01" }).id
+        #expect(throws: DatabaseError.self) { try store.deleteDevice(id: id) }
+        #expect(try store.devices().map(\.serial) == ["TESTDEVICE02"])
+        #expect(try isMarked(store))
+        try store.close()
+
+        // Still blocked: the store opens all the same, and tries again next time.
+        let blocked = try folder.store()
+        #expect(try blocked.devices().count == 1)
+        #expect(try isMarked(blocked))
+        try blocked.close()
+        try reader.close()
+
+        // A trace that only rebuilding the file removes.
+        try folder.withDatabase {
+            try $0.execute(sql: """
+                PRAGMA secure_delete = OFF;
+                INSERT INTO battery_samples (device_id, measured_at) SELECT id, 0 FROM devices;
+                UPDATE devices SET chip = 'TESTTRACE';
+                UPDATE devices SET chip = NULL;
+                """)
+        }
+        #expect(try Data(contentsOf: folder.database).range(of: Data("TESTTRACE".utf8)) != nil)
+        let cleaned = try folder.store()
+        #expect(try Data(contentsOf: folder.database).range(of: Data("TESTTRACE".utf8)) == nil)
+        #expect(try !isMarked(cleaned))
+        #expect(try cleaned.devices().count == 1)
+        try cleaned.deleteDevice(id: try #require(try cleaned.devices().first).id)
+        #expect(try !isMarked(cleaned))
     }
 
     // MARK: - Opening an existing file
@@ -502,6 +647,28 @@ struct HistoryStoreTests {
         let store = try folder.store()
         #expect(try store.devices().isEmpty)
         #expect(try store.database.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") } == "delete")
+    }
+
+    /// An interruption of the very first commit can leave the first page unwritten.
+    @Test func unwrittenFirstPageIsRecoveredOnlyWithItsJournal() throws {
+        let folder = try TemporaryFolder()
+        try folder.crash(during: """
+            CREATE TABLE t (x);
+            INSERT INTO t WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
+                SELECT randomblob(100) FROM n;
+            """)
+        let bytes = try Data(contentsOf: folder.database)
+        try #require(bytes.prefix(4_096) == Data(count: 4_096))
+        let journal = try Data(contentsOf: folder.journal)
+
+        try FileManager.default.removeItem(at: folder.journal)
+        #expect(throws: HistoryError.cannotOpen) { try folder.store() }
+        #expect(try folder.contents() == ["history.sqlite": bytes])
+
+        try journal.write(to: folder.journal)
+        let store = try folder.store()
+        #expect(try store.devices().isEmpty)
+        #expect(try store.recordBattery(Sample.battery(), of: Sample.mac(), at: start))
     }
 
     @Test func interruptedWriteIsRolledBack() throws {

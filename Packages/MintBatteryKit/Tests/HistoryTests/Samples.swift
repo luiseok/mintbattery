@@ -101,3 +101,15 @@ final class TemporaryFolder {
         try #require(error?.extendedResultCode == .SQLITE_READONLY_ROLLBACK)
     }
 }
+
+/// Runs an action right after a commit.
+final class CommitObserver: TransactionObserver {
+    private let action: () -> Void
+
+    init(_ action: @escaping () -> Void) { self.action = action }
+
+    func observes(eventsOfKind eventKind: DatabaseEventKind) -> Bool { true }
+    func databaseDidChange(with event: DatabaseEvent) {}
+    func databaseDidCommit(_ db: Database) { action() }
+    func databaseDidRollback(_ db: Database) {}
+}

@@ -51,7 +51,7 @@ public final class HistoryStore: Sendable {
     public func recordBattery(_ r: BatteryReading, of d: DeviceIdentity, at: Date) throws -> Bool {
         let now = Self.storedPrecision(at)
         var reading = r
-        reading.batterySerial = Self.trimmed(r.batterySerial)
+        reading.batterySerial = Self.serial(r.batterySerial)
         return try database.write { db in
             guard let deviceID = try Self.saveDevice(d, at: now, in: db) else { return false }
             let last = try Self.lastKnownBattery(deviceID: deviceID, in: db)
@@ -67,7 +67,8 @@ public final class HistoryStore: Sendable {
                 arguments: [
                     UUID().uuidString, deviceID, now.unixMilliseconds, reading.cycleCount, reading.osHealthPercent,
                     reading.estimatedHealthPercent, reading.fullChargeCapacityMAh, reading.nominalCapacityMAh,
-                    reading.designCapacityMAh, reading.batterySerial, reading.source.rawValue, d.osVersion, appVersion,
+                    reading.designCapacityMAh, reading.batterySerial, reading.source.rawValue,
+                    Self.osVersion(d), appVersion,
                 ])
             try Self.markSeen(deviceID: deviceID, at: now, in: db)
             return true
@@ -91,19 +92,24 @@ public final class HistoryStore: Sendable {
                     """,
                 arguments: [
                     UUID().uuidString, deviceID, now.unixMilliseconds, r.percentageUsed, r.bytesWritten, r.bytesRead,
-                    r.powerCycles, r.powerOnHours, r.model, r.manufacturer, d.osVersion, appVersion,
+                    r.powerCycles, r.powerOnHours, Self.text(r.model), Self.text(r.manufacturer),
+                    Self.osVersion(d), appVersion,
                 ])
             try Self.markSeen(deviceID: deviceID, at: now, in: db)
             return true
         }
     }
 
-    /// Creates or updates the row of a device and returns its ID, or nil for a device without a
-    /// usable serial number. A value that could not be read never replaces a known one.
-    /// The row is left alone, and nothing is written, when only `last_seen_at` would move by
-    /// less than a minute: readings can come every few seconds.
+    /// Creates or updates the row of a device and returns its ID. Returns nil, and changes
+    /// nothing, without a usable serial number or when a device of another kind has it: a phone
+    /// claiming this Mac's serial number must not write into the Mac's history.
+    ///
+    /// A value that could not be read never replaces a known one. A time a day or more before
+    /// `last_seen_at` means that the clock was wrong then and is right now. The row is left
+    /// alone, and nothing is written, when only `last_seen_at` would move by less than a
+    /// minute: readings can come every few seconds.
     static func saveDevice(_ d: DeviceIdentity, at now: Date, in db: Database) throws -> String? {
-        guard let serial = trimmed(d.serial) else { return nil }
+        guard let serial = serial(d.serial) else { return nil }
         try db.execute(
             sql: """
                 INSERT INTO devices (
@@ -114,19 +120,24 @@ public final class HistoryStore: Sendable {
                     chip = coalesce(excluded.chip, chip),
                     memory_bytes = coalesce(excluded.memory_bytes, memory_bytes),
                     storage_bytes = coalesce(excluded.storage_bytes, storage_bytes),
-                    last_seen_at = max(excluded.last_seen_at, last_seen_at)
-                WHERE excluded.last_seen_at >= last_seen_at + 60000
+                    first_seen_at = iif(:now <= last_seen_at - :day, min(:now, first_seen_at), first_seen_at),
+                    last_seen_at = iif(:now <= last_seen_at - :day, :now, max(:now, last_seen_at))
+                WHERE kind = excluded.kind AND (
+                    :now >= last_seen_at + 60000
+                    OR :now <= last_seen_at - :day
                     OR coalesce(excluded.hardware_model, hardware_model) IS NOT hardware_model
                     OR coalesce(excluded.chip, chip) IS NOT chip
                     OR coalesce(excluded.memory_bytes, memory_bytes) IS NOT memory_bytes
-                    OR coalesce(excluded.storage_bytes, storage_bytes) IS NOT storage_bytes
+                    OR coalesce(excluded.storage_bytes, storage_bytes) IS NOT storage_bytes)
                 """,
             arguments: [
                 "id": UUID().uuidString, "kind": d.kind.rawValue, "serial": serial,
-                "model": trimmed(d.hardwareModel), "chip": trimmed(d.chip),
-                "memory": d.memoryBytes, "storage": d.storageBytes, "now": now.unixMilliseconds,
+                "model": text(d.hardwareModel), "chip": text(d.chip),
+                "memory": d.memoryBytes, "storage": d.storageBytes,
+                "now": now.unixMilliseconds, "day": Int64(RecordPolicy.interval * 1_000),
             ])
-        return try String.fetchOne(db, sql: "SELECT id FROM devices WHERE serial = ?", arguments: [serial])
+        return try String.fetchOne(
+            db, sql: "SELECT id FROM devices WHERE serial = ? AND kind = ?", arguments: [serial, d.kind.rawValue])
     }
 
     /// A device is seen at least as late as its measurements.
@@ -140,7 +151,7 @@ public final class HistoryStore: Sendable {
         func lastRead(_ column: String) -> String {
             """
             (SELECT \(column) FROM battery_measurements
-             WHERE device_id = :device AND seq > :change AND \(column) IS NOT NULL
+             WHERE device_id = :device AND seq >= :start AND \(column) IS NOT NULL
              ORDER BY seq DESC LIMIT 1) AS \(column)
             """
         }
@@ -151,7 +162,7 @@ public final class HistoryStore: Sendable {
                     \(lastRead("battery_serial"))
                 FROM battery_measurements WHERE device_id = :device ORDER BY seq DESC LIMIT 1
                 """,
-            arguments: ["device": deviceID, "change": try lastRowOfEarlierBattery(deviceID: deviceID, in: db)]
+            arguments: ["device": deviceID, "start": try firstRowOfLatestBattery(deviceID: deviceID, in: db)]
         ).map { row in
             LastKnownBattery(
                 measuredAt: Date(unixMilliseconds: row["measured_at"]), cycleCount: row["cycle_count"],
@@ -159,16 +170,21 @@ public final class HistoryStore: Sendable {
         }
     }
 
-    /// The `seq` of the last row that names a battery other than the latest known one, or 0.
-    /// Values up to that row say nothing about the battery now in the device.
-    private static func lastRowOfEarlierBattery(deviceID: String, in db: Database) throws -> Int64 {
-        try Int64.fetchOne(
+    /// The `seq` of the first row that surely describes the battery now in the device: the
+    /// first to name it after the last row naming another one. An unnamed row in between may
+    /// belong to either battery. Without a replacement this is 0, so that every row counts.
+    private static func firstRowOfLatestBattery(deviceID: String, in db: Database) throws -> Int64 {
+        let latest = """
+            (SELECT battery_serial FROM battery_measurements
+             WHERE device_id = :device AND battery_serial IS NOT NULL ORDER BY seq DESC LIMIT 1)
+            """
+        return try Int64.fetchOne(
             db,
             sql: """
-                SELECT max(seq) FROM battery_measurements
-                WHERE device_id = :device AND battery_serial <> (
-                    SELECT battery_serial FROM battery_measurements
-                    WHERE device_id = :device AND battery_serial IS NOT NULL ORDER BY seq DESC LIMIT 1)
+                SELECT min(seq) FROM battery_measurements
+                WHERE device_id = :device AND battery_serial = \(latest) AND seq > (
+                    SELECT max(seq) FROM battery_measurements
+                    WHERE device_id = :device AND battery_serial <> \(latest))
                 """,
             arguments: ["device": deviceID]) ?? 0
     }
@@ -187,10 +203,23 @@ public final class HistoryStore: Sendable {
         }
     }
 
-    /// Without surrounding whitespace; nil when nothing is left.
-    private static func trimmed(_ text: String?) -> String? {
-        let text = text?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text == "" ? nil : text
+    // Text comes from the measured device, which may send anything. It is trimmed, and blank
+    // or overlong text counts as unread, so that no reading can fill the disk.
+
+    private static func serial(_ text: String?) -> String? { usable(text, maxBytes: 64) }
+
+    private static func text(_ text: String?) -> String? { usable(text, maxBytes: 128) }
+
+    private static func usable(_ text: String?, maxBytes: Int) -> String? {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        return text.isEmpty || text.utf8.count > maxBytes ? nil : text
+    }
+
+    /// Every record needs an OS version, so an overlong one is cut instead.
+    private static func osVersion(_ d: DeviceIdentity) -> String {
+        var version = d.osVersion.prefix(128)
+        while version.utf8.count > 128 { version.removeLast() }
+        return String(version)
     }
 
     /// Rounds the way the file does, so that times compare the same before and after storing.
@@ -232,30 +261,30 @@ public final class HistoryStore: Sendable {
     public func lastKnownOSHealth(serial: String) throws -> (percent: Int, measuredAt: Date)? {
         try database.read { db in
             guard let deviceID = try String.fetchOne(
-                db, sql: "SELECT id FROM devices WHERE serial = ?", arguments: [Self.trimmed(serial)])
+                db, sql: "SELECT id FROM devices WHERE serial = ?", arguments: [Self.serial(serial)])
             else { return nil }
             return try Row.fetchOne(
                 db,
                 sql: """
                     SELECT os_health_percent, measured_at FROM battery_measurements
-                    WHERE device_id = ? AND seq > ? AND os_health_percent IS NOT NULL
+                    WHERE device_id = ? AND seq >= ? AND os_health_percent IS NOT NULL
                     ORDER BY seq DESC LIMIT 1
                     """,
-                arguments: [deviceID, try Self.lastRowOfEarlierBattery(deviceID: deviceID, in: db)]
+                arguments: [deviceID, try Self.firstRowOfLatestBattery(deviceID: deviceID, in: db)]
             ).map { ($0["os_health_percent"], Date(unixMilliseconds: $0["measured_at"])) }
         }
     }
 
     // MARK: - Deleting
 
-    /// Deletes a device with everything recorded for it, and its traces in the file.
-    /// After an error, calling again finishes the job.
+    /// Deletes a device with everything recorded for it, and its traces in the file. After an
+    /// error the records may be gone but not their traces: calling again, or opening the file
+    /// the next time, finishes the job.
     public func deleteDevice(id: UUID) throws {
         try database.write { db in
             try db.execute(sql: "DELETE FROM devices WHERE id = ?", arguments: [id.uuidString])
+            try PendingCleanUp.mark(db)
         }
-        // SQLite can leave copies of deleted entries in unused parts of a page, even with
-        // secure_delete. Rebuilding the file drops them.
-        try database.vacuum()
+        try PendingCleanUp.finish(database)
     }
 }
