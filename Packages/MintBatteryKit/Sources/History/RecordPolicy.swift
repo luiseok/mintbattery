@@ -1,7 +1,8 @@
 import Foundation
 import Measurement
 
-/// The time of a device's last recorded row and, for each value, the last one that was read.
+/// The time of a device's last recorded row and, for each value, the last one read from the
+/// latest known battery. A reading from yet another battery is a change by its serial alone.
 struct LastKnownBattery {
     var measuredAt: Date
     var cycleCount: Int?
@@ -9,12 +10,21 @@ struct LastKnownBattery {
     var batterySerial: String?
 }
 
+struct LastKnownStorage {
+    var measuredAt: Date
+    var percentageUsed: Int
+}
+
 /// Decides when a reading becomes a permanent record: the first one, a change, or once a day.
+/// `last` is what was recorded last, whatever its time.
 enum RecordPolicy {
     static let interval: TimeInterval = 86_400
 
-    /// Capacity in mAh fluctuates on every read, so it is not a reason to record.
+    /// Capacity in mAh fluctuates on every read, so it is not a reason to record. A reading
+    /// without any value is never recorded: it would only put off the next daily record.
     static func shouldRecord(_ new: BatteryReading, last: LastKnownBattery?, at now: Date) -> Bool {
+        guard new.cycleCount != nil || new.osHealthPercent != nil || new.fullChargeCapacityMAh != nil
+                || new.nominalCapacityMAh != nil || new.designCapacityMAh != nil else { return false }
         guard let last else { return true }
         return isChange(new.cycleCount, from: last.cycleCount)
             || isChange(new.osHealthPercent, from: last.osHealthPercent)
@@ -22,9 +32,9 @@ enum RecordPolicy {
             || isDue(last: last.measuredAt, now: now)
     }
 
-    static func shouldRecord(_ new: StorageReading, lastPercentageUsed: Int?, lastAt: Date?, at now: Date) -> Bool {
-        guard let lastAt else { return true }
-        return isChange(new.percentageUsed, from: lastPercentageUsed) || isDue(last: lastAt, now: now)
+    static func shouldRecord(_ new: StorageReading, last: LastKnownStorage?, at now: Date) -> Bool {
+        guard let last else { return true }
+        return new.percentageUsed != last.percentageUsed || isDue(last: last.measuredAt, now: now)
     }
 
     /// A value that could not be read is not a change; one read for the first time is.
@@ -32,8 +42,9 @@ enum RecordPolicy {
         new != nil && new != last
     }
 
-    /// False when the clock went backwards.
+    /// A small step back of the clock is not due. A large one is: after a wrong time far in the
+    /// future, daily records would otherwise stop until that time comes.
     private static func isDue(last: Date, now: Date) -> Bool {
-        now.timeIntervalSince(last) >= interval
+        abs(now.timeIntervalSince(last)) >= interval
     }
 }

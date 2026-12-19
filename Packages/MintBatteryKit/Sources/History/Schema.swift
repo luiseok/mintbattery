@@ -4,8 +4,10 @@ import GRDB
 /// - times are whole milliseconds since 1970-01-01 UTC, UUIDs are uppercase text
 /// - NULL means the value could not be read
 /// - `seq` is the order of recording, which the clock cannot change
+/// - `os_version` is the version of the measured device, not of the Mac that reads it
 enum Schema {
-    /// Never edit a migration that has shipped; add a new one.
+    /// Never edit a migration that has shipped; add a new one. Every migration must raise
+    /// `user_version` by one: older versions of the app read it to recognize a newer file.
     static let migrator: DatabaseMigrator = {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { try $0.execute(sql: v1) }
@@ -71,6 +73,7 @@ enum Schema {
             charge_percent INTEGER CHECK (charge_percent BETWEEN 0 AND 100)
         ) STRICT;
         CREATE INDEX battery_samples_by_time ON battery_samples (device_id, measured_at);
-        CREATE INDEX battery_samples_by_age ON battery_samples (measured_at);
+
+        PRAGMA user_version = 1;
         """
 }

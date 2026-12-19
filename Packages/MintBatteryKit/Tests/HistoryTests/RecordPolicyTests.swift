@@ -18,7 +18,7 @@ struct RecordPolicyTests {
 
     @Test func firstReadingIsRecorded() throws {
         #expect(try RecordPolicy.shouldRecord(Sample.battery(), last: nil, at: start))
-        #expect(RecordPolicy.shouldRecord(Sample.storage(), lastPercentageUsed: nil, lastAt: nil, at: start))
+        #expect(RecordPolicy.shouldRecord(Sample.storage(), last: nil, at: start))
     }
 
     @Test func unchangedWithinADayIsNot() throws {
@@ -53,19 +53,51 @@ struct RecordPolicyTests {
 
     @Test func clockGoingBackwardsDoesNot() throws {
         #expect(try !records(after: -60))
-        #expect(try !records(after: -10 * 86_400))
+        #expect(try !records(after: -86_399))
         #expect(try records(after: -60) { $0.osHealthPercent = 91 })
+    }
+
+    @Test func clockSetBackADayOrMoreIsDue() throws {
+        #expect(try records(after: -86_400))
+        #expect(try records(after: -200 * 86_400))
+    }
+
+    @Test func readingWithoutValuesIsNeverRecorded() throws {
+        let empty: (inout BatteryReading) -> Void = {
+            $0.cycleCount = nil
+            $0.osHealthPercent = nil
+            $0.fullChargeCapacityMAh = nil
+            $0.nominalCapacityMAh = nil
+            $0.designCapacityMAh = nil
+            $0.batterySerial = "TESTBATTERY02"
+        }
+        #expect(try !RecordPolicy.shouldRecord(Sample.battery(empty), last: nil, at: start))
+        #expect(try !records(after: 60, empty))
+        #expect(try !records(after: 86_400, empty))
+
+        let values: [(inout BatteryReading) -> Void] = [
+            { $0.cycleCount = 0 }, { $0.osHealthPercent = 92 }, { $0.fullChargeCapacityMAh = 5_545 },
+            { $0.nominalCapacityMAh = 5_800 }, { $0.designCapacityMAh = 6_249 },
+        ]
+        for value in values {
+            let reading = try Sample.battery {
+                empty(&$0)
+                value(&$0)
+            }
+            #expect(RecordPolicy.shouldRecord(reading, last: nil, at: start))
+        }
     }
 
     @Test func storageWearChangeRecords() {
         func records(_ reading: StorageReading, after seconds: TimeInterval) -> Bool {
             RecordPolicy.shouldRecord(
-                reading, lastPercentageUsed: 2, lastAt: start, at: start.addingTimeInterval(seconds))
+                reading, last: LastKnownStorage(measuredAt: start, percentageUsed: 2), at: start.addingTimeInterval(seconds))
         }
         #expect(records(Sample.storage { $0.percentageUsed = 3 }, after: 60))
         #expect(!records(Sample.storage { $0.bytesWritten += 1_000_000 }, after: 60))
         #expect(!records(Sample.storage(), after: 86_399))
         #expect(records(Sample.storage(), after: 86_400))
-        #expect(!records(Sample.storage(), after: -10 * 86_400))
+        #expect(!records(Sample.storage(), after: -86_399))
+        #expect(records(Sample.storage(), after: -86_400))
     }
 }

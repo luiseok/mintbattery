@@ -56,6 +56,13 @@ final class TemporaryFolder {
         return try Dictionary(uniqueKeysWithValues: files.map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
     }
 
+    /// When the file, and the folder a journal would appear in, were last changed.
+    func modificationDates() throws -> [Date?] {
+        try [database, appFolder].map {
+            try FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date
+        }
+    }
+
     /// Runs SQL on the file the way another program would.
     @discardableResult
     func withDatabase<T>(_ body: (Database) throws -> T) throws -> T {
@@ -65,21 +72,27 @@ final class TemporaryFolder {
         return result
     }
 
-    /// Leaves the file as a crash in the middle of `sql` would: partly written, with a
-    /// journal that has to be rolled back.
-    func crash(during sql: String) throws {
+    /// Runs `body` and leaves the files as they are at its end, as if the program had crashed there.
+    func crash(after body: (Database) throws -> Void) throws {
         let copy = root.appendingPathComponent("crashed")
         try withDatabase { db in
+            try body(db)
+            try FileManager.default.copyItem(at: appFolder, to: copy)
+            if db.isInsideTransaction { try db.execute(sql: "ROLLBACK") }
+        }
+        try FileManager.default.removeItem(at: appFolder)
+        try FileManager.default.moveItem(at: copy, to: appFolder)
+    }
+
+    /// Crashes in the middle of `sql`, leaving the file partly written and a journal that has
+    /// to be rolled back.
+    func crash(during sql: String) throws {
+        try crash { db in
             // With almost no cache SQLite must write changed pages before the commit.
             try db.execute(sql: "PRAGMA cache_size = 1; PRAGMA cache_spill = 1")
             try db.execute(sql: "BEGIN IMMEDIATE")
             try db.execute(sql: sql)
-            try FileManager.default.copyItem(at: appFolder, to: copy)
-            try db.execute(sql: "ROLLBACK")
         }
-        try FileManager.default.removeItem(at: appFolder)
-        try FileManager.default.moveItem(at: copy, to: appFolder)
-
         var readOnly = Configuration()
         readOnly.readonly = true
         let error = #expect(throws: DatabaseError.self) {

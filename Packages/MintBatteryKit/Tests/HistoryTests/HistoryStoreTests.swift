@@ -16,7 +16,7 @@ struct HistoryStoreTests {
         try store.database.read { db in
             let tables = ["devices", "battery_measurements", "storage_measurements", "battery_samples"]
             return try Dictionary(uniqueKeysWithValues: tables.map { table in
-                (table, try Int.fetchOne(db, sql: "SELECT count(*) FROM \(table)") ?? -1)
+                (table, try Table(table).fetchCount(db))
             })
         }
     }
@@ -66,7 +66,7 @@ struct HistoryStoreTests {
     @Test func unreadValuesStayNil() throws {
         let store = try HistoryStore.inMemory(appVersion: "1.0.0")
         let phone = DeviceIdentity(kind: .iphone, serial: "TESTDEVICE02", hardwareModel: "iPhone16,1", osVersion: "27.0")
-        let reading = try #require(BatteryReading(iosProperties: ["CurrentCapacity": 50], pack: nil))
+        let reading = try #require(BatteryReading(iosProperties: ["CycleCount": 7], pack: nil))
         try store.recordBattery(reading, of: phone, at: start)
         try store.recordStorage(Sample.storage { $0.model = nil; $0.manufacturer = nil }, of: phone, at: start)
 
@@ -76,7 +76,7 @@ struct HistoryStoreTests {
             memoryBytes: nil, storageBytes: nil, firstSeenAt: start, lastSeenAt: start))
         let measurement = try #require(try store.batteryHistory(deviceID: device.id).first)
         #expect(measurement == BatteryMeasurement(
-            id: measurement.id, deviceID: device.id, measuredAt: start, cycleCount: nil, osHealthPercent: nil,
+            id: measurement.id, deviceID: device.id, measuredAt: start, cycleCount: 7, osHealthPercent: nil,
             estimatedHealthPercent: nil, fullChargeCapacityMAh: nil, nominalCapacityMAh: nil, designCapacityMAh: nil,
             batterySerial: nil, source: .usbIOS, osVersion: "27.0", appVersion: "1.0.0"))
         let storage = try #require(try store.storageHistory(deviceID: device.id).first)
@@ -136,18 +136,82 @@ struct HistoryStoreTests {
     @Test func changeInAClockThatWentBackKeepsItsTime() throws {
         let store = try HistoryStore.inMemory(appVersion: "1.0.0")
         try store.recordBattery(Sample.battery(), of: Sample.mac(), at: start)
-        #expect(try !store.recordBattery(Sample.battery(), of: Sample.mac(), at: after(-10 * day)))
-        #expect(try store.recordBattery(Sample.battery { $0.cycleCount = 110 }, of: Sample.mac(), at: after(-10 * day)))
+        #expect(try !store.recordBattery(Sample.battery(), of: Sample.mac(), at: after(-3_600)))
+        #expect(try store.recordBattery(Sample.battery { $0.cycleCount = 110 }, of: Sample.mac(), at: after(-3_600)))
 
         let device = try #require(try store.devices().first)
         #expect(device.firstSeenAt == start && device.lastSeenAt == start)
         let history = try store.batteryHistory(deviceID: device.id)
-        #expect(history.map(\.measuredAt) == [after(-10 * day), start])
+        #expect(history.map(\.measuredAt) == [after(-3_600), start])
         #expect(history.map(\.cycleCount) == [110, 109])
+    }
 
-        // Both rules follow what was recorded last, not what has the latest time.
-        #expect(try !store.recordBattery(Sample.battery { $0.cycleCount = 110 }, of: Sample.mac(), at: after(-9.5 * day)))
-        #expect(try store.recordBattery(Sample.battery { $0.cycleCount = 110 }, of: Sample.mac(), at: after(-9 * day)))
+    @Test func dailyRecordsContinueAfterAWrongFutureClock() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        func record(at date: Date) throws -> [Bool] {
+            [try store.recordBattery(Sample.battery(), of: Sample.mac(), at: date),
+             try store.recordStorage(Sample.storage(), of: Sample.mac(), at: date)]
+        }
+        #expect(try record(at: after(200 * day)) == [true, true])
+        #expect(try record(at: start) == [true, true])
+        #expect(try record(at: after(60)) == [false, false])
+        #expect(try record(at: after(day - 1)) == [false, false])
+        #expect(try record(at: after(day)) == [true, true])
+    }
+
+    // MARK: - Battery replacement
+
+    @Test func oldBatteryHealthIsNotShownForTheNewOne() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        try store.recordBattery(Sample.battery { $0.osHealthPercent = 78 }, of: Sample.mac(), at: start)
+        let new = try Sample.battery {
+            $0.batterySerial = "TESTBATTERY02"
+            $0.osHealthPercent = nil
+        }
+        #expect(try store.recordBattery(new, of: Sample.mac(), at: after(60)))
+        #expect(try store.lastKnownOSHealth(serial: "TESTDEVICE01") == nil)
+
+        // A row without a battery serial belongs to the battery before it.
+        let unidentified = try Sample.battery {
+            $0.batterySerial = nil
+            $0.osHealthPercent = 99
+        }
+        #expect(try store.recordBattery(unidentified, of: Sample.mac(), at: after(120)))
+        let known = try #require(try store.lastKnownOSHealth(serial: "TESTDEVICE01"))
+        #expect(known.percent == 99 && known.measuredAt == after(120))
+        #expect(try !store.recordBattery(unidentified, of: Sample.mac(), at: after(180)))
+    }
+
+    @Test func newBatteryWithTheOldValuesIsRecorded() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        let old = try Sample.battery { $0.osHealthPercent = 100 }
+        var new = old
+        new.batterySerial = "TESTBATTERY02"
+        var newUnread = new
+        newUnread.osHealthPercent = nil
+        #expect(try store.recordBattery(old, of: Sample.mac(), at: start))
+        #expect(try store.recordBattery(newUnread, of: Sample.mac(), at: after(60)))
+        #expect(try store.recordBattery(new, of: Sample.mac(), at: after(120)))
+        #expect(try !store.recordBattery(new, of: Sample.mac(), at: after(180)))
+        #expect(try store.lastKnownOSHealth(serial: "TESTDEVICE01")?.measuredAt == after(120))
+
+        // Putting the first battery back starts over too.
+        var oldUnread = old
+        oldUnread.osHealthPercent = nil
+        #expect(try store.recordBattery(oldUnread, of: Sample.mac(), at: after(240)))
+        #expect(try store.lastKnownOSHealth(serial: "TESTDEVICE01") == nil)
+        #expect(try store.recordBattery(old, of: Sample.mac(), at: after(300)))
+    }
+
+    @Test func emptyReadingOnlyUpdatesTheDevice() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        let empty = try #require(
+            BatteryReading(macProperties: ["CurrentCapacity": 50, "Serial": "TESTBATTERY01"]))
+        #expect(try !store.recordBattery(empty, of: Sample.mac(), at: start))
+        let device = try #require(try store.devices().first)
+        #expect(device.lastSeenAt == start)
+        #expect(try store.batteryHistory(deviceID: device.id).isEmpty)
+        #expect(try store.recordBattery(Sample.battery(), of: Sample.mac(), at: after(60)))
     }
 
     @Test func roundingStoredTimesDoesNotDelayTheDailyRecord() throws {
@@ -243,6 +307,48 @@ struct HistoryStoreTests {
         #expect(last.firstSeenAt == start && last.lastSeenAt == after(120))
     }
 
+    @Test func callsThatStoreNothingLeaveTheFileAlone() throws {
+        let folder = try TemporaryFolder()
+        let store = try folder.store()
+        try store.recordBattery(Sample.battery(), of: Sample.mac(), at: start)
+        try store.recordStorage(Sample.storage(), of: Sample.mac(), at: start)
+        let before = (try folder.contents(), try folder.modificationDates())
+
+        let unread = Sample.mac { $0.chip = nil }
+        #expect(try !store.recordBattery(Sample.battery(), of: Sample.mac(), at: after(59.999)))
+        #expect(try !store.recordStorage(Sample.storage(), of: unread, at: after(59.999)))
+        #expect(try !store.recordBattery(Sample.battery(), of: Sample.mac(), at: after(-3_600)))
+        #expect(try folder.contents() == before.0)
+        #expect(try folder.modificationDates() == before.1)
+
+        #expect(try !store.recordBattery(Sample.battery(), of: Sample.mac(), at: after(60)))
+        #expect(try store.devices().map(\.lastSeenAt) == [after(60)])
+    }
+
+    @Test func deviceRowIsWrittenWithinAMinuteWhenItMatters() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        try store.recordBattery(Sample.battery(), of: Sample.mac(), at: start)
+        // A new measurement.
+        #expect(try store.recordBattery(Sample.battery { $0.cycleCount = 110 }, of: Sample.mac(), at: after(5)))
+        #expect(try store.devices().map(\.lastSeenAt) == [after(5)])
+        #expect(try store.recordStorage(Sample.storage(), of: Sample.mac(), at: after(10)))
+        #expect(try store.devices().map(\.lastSeenAt) == [after(10)])
+        // A changed hardware value.
+        let changes: [(inout DeviceIdentity) -> Void] = [
+            { $0.hardwareModel = "Mac15,7" }, { $0.chip = "Other Chip" }, { $0.memoryBytes = 1 }, { $0.storageBytes = 1 },
+        ]
+        var identity = Sample.mac()
+        for (index, change) in changes.enumerated() {
+            change(&identity)
+            let time = after(11 + Double(index))
+            #expect(try !store.recordStorage(Sample.storage(), of: identity, at: time))
+            #expect(try store.devices().map(\.lastSeenAt) == [time])
+        }
+        let device = try #require(try store.devices().first)
+        #expect(device.hardwareModel == "Mac15,7" && device.chip == "Other Chip")
+        #expect(device.memoryBytes == 1 && device.storageBytes == 1)
+    }
+
     // MARK: - Deletion
 
     @Test func deletingADeviceRemovesEverything() throws {
@@ -297,11 +403,12 @@ struct HistoryStoreTests {
             }
             try store.recordBattery(reading, of: Sample.mac(serial: "\(name)\(device)"), at: after(Double(index * 7_919 % 5_000)))
         }
-        #expect(try Data(contentsOf: folder.database).range(of: Data("TESTGONE".utf8)) != nil)
-
-        for device in try store.devices() where device.serial.hasPrefix("TESTGONE") {
-            try store.deleteDevice(id: device.id)
+        let deleted = try store.devices().filter { $0.serial.hasPrefix("TESTGONE") }
+        #expect(deleted.count == 2)
+        for device in deleted {
+            #expect(try Data(contentsOf: folder.database).range(of: Data(device.serial.utf8)) != nil)
         }
+        for device in deleted { try store.deleteDevice(id: device.id) }
         let bytes = try Data(contentsOf: folder.database)
         #expect(bytes.range(of: Data("TESTGONE".utf8)) == nil)
         #expect(bytes.range(of: Data("TESTKEPT".utf8)) != nil)
@@ -318,36 +425,55 @@ struct HistoryStoreTests {
         #expect(try folder.contents() == before)
     }
 
-    /// Opening a WAL database normally, even read-only, writes its side files.
-    @Test(arguments: [true, false]) func newerWALDatabaseIsRefusedAndUntouched(keepsSideFiles: Bool) throws {
+    /// The newer migration exists only in the `-wal` file.
+    @Test func newerWALDatabaseIsRefusedAndUntouched() throws {
         let folder = try TemporaryFolder()
         try recordOnce(in: folder)
-        try folder.withDatabase {
-            try $0.execute(sql: "PRAGMA journal_mode = WAL; INSERT INTO grdb_migrations VALUES ('v999')")
+        try folder.crash { db in
+            try db.execute(sql: "PRAGMA journal_mode = WAL; INSERT INTO grdb_migrations VALUES ('v999')")
         }
-        if !keepsSideFiles {
-            for suffix in ["-wal", "-shm"] {
-                try? FileManager.default.removeItem(atPath: folder.database.path + suffix)
-            }
+        let before = try folder.contents()
+        #expect(before.count == 3)
+        #expect(before["history.sqlite-wal"]?.range(of: Data("v999".utf8)) != nil)
+        #expect(before["history.sqlite"]?.range(of: Data("v999".utf8)) == nil)
+        #expect(throws: HistoryError.newerVersion) { try folder.store() }
+        #expect(try folder.contents() == before)
+    }
+
+    /// This version never uses WAL, so the mode alone means a newer one.
+    @Test func cleanlyClosedWALDatabaseIsRefusedAndUntouched() throws {
+        let folder = try TemporaryFolder()
+        try recordOnce(in: folder)
+        try folder.withDatabase { try $0.execute(sql: "PRAGMA journal_mode = WAL") }
+        for suffix in ["-wal", "-shm"] {
+            try? FileManager.default.removeItem(atPath: folder.database.path + suffix)
         }
         let before = try folder.contents()
         #expect(throws: HistoryError.newerVersion) { try folder.store() }
         #expect(try folder.contents() == before)
     }
 
-    @Test func knownWALDatabaseOpens() throws {
+    @Test func newerDatabaseWithAHotJournalIsRefusedAndUntouched() throws {
         let folder = try TemporaryFolder()
         try recordOnce(in: folder)
-        try folder.withDatabase { try $0.execute(sql: "PRAGMA journal_mode = WAL") }
-        let store = try folder.store()
-        #expect(try rowCounts(store)["battery_measurements"] == 1)
-        #expect(try store.database.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") } == "delete")
+        try folder.withDatabase { try $0.execute(sql: "PRAGMA user_version = 2") }
+        try folder.crash(during: interruptedWrite)
+        let before = try folder.contents()
+        #expect(before.count == 2)
+        #expect(throws: HistoryError.newerVersion) { try folder.store() }
+        #expect(try folder.contents() == before)
+    }
+
+    @Test func userVersionCountsMigrations() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        let version = try store.database.read { try Int.fetchOne($0, sql: "PRAGMA user_version") }
+        #expect(version == Schema.migrator.migrations.count)
     }
 
     @Test func corruptFileIsRefusedAndUntouched() throws {
         let folder = try TemporaryFolder()
         try Data((0..<10_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) }).write(to: folder.database)
-        // Looks like a journal to roll back, but is not one.
+        // With a file next to it that looks like a journal to roll back, but is not one.
         for journal in [nil, Data(repeating: 0xAB, count: 2_000)] {
             try journal?.write(to: folder.journal)
             let before = try folder.contents()
@@ -373,7 +499,9 @@ struct HistoryStoreTests {
     @Test func emptyFileIsNew() throws {
         let folder = try TemporaryFolder()
         try Data().write(to: folder.database)
-        #expect(try folder.store().devices().isEmpty)
+        let store = try folder.store()
+        #expect(try store.devices().isEmpty)
+        #expect(try store.database.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") } == "delete")
     }
 
     @Test func interruptedWriteIsRolledBack() throws {
@@ -388,6 +516,7 @@ struct HistoryStoreTests {
         #expect(try store.recordBattery(Sample.battery(), of: Sample.mac(), at: after(day)))
     }
 
+    /// Newer by its migrations alone, which are readable only after the rollback.
     @Test func interruptedWriteInANewerDatabaseIsOnlyRolledBack() throws {
         let folder = try TemporaryFolder()
         try recordOnce(in: folder)

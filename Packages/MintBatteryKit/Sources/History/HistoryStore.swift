@@ -49,12 +49,11 @@ public final class HistoryStore: Sendable {
     /// stored, because its history could be mixed up with another device's.
     @discardableResult
     public func recordBattery(_ r: BatteryReading, of d: DeviceIdentity, at: Date) throws -> Bool {
-        guard let serial = Self.trimmed(d.serial) else { return false }
         let now = Self.storedPrecision(at)
         var reading = r
         reading.batterySerial = Self.trimmed(r.batterySerial)
         return try database.write { db in
-            let deviceID = try Self.saveDevice(d, serial: serial, at: now, in: db)
+            guard let deviceID = try Self.saveDevice(d, at: now, in: db) else { return false }
             let last = try Self.lastKnownBattery(deviceID: deviceID, in: db)
             guard RecordPolicy.shouldRecord(reading, last: last, at: now) else { return false }
             try db.execute(
@@ -70,6 +69,7 @@ public final class HistoryStore: Sendable {
                     reading.estimatedHealthPercent, reading.fullChargeCapacityMAh, reading.nominalCapacityMAh,
                     reading.designCapacityMAh, reading.batterySerial, reading.source.rawValue, d.osVersion, appVersion,
                 ])
+            try Self.markSeen(deviceID: deviceID, at: now, in: db)
             return true
         }
     }
@@ -77,20 +77,11 @@ public final class HistoryStore: Sendable {
     /// Returns whether the reading was recorded; see `recordBattery`.
     @discardableResult
     public func recordStorage(_ r: StorageReading, of d: DeviceIdentity, at: Date) throws -> Bool {
-        guard let serial = Self.trimmed(d.serial) else { return false }
         let now = Self.storedPrecision(at)
         return try database.write { db in
-            let deviceID = try Self.saveDevice(d, serial: serial, at: now, in: db)
-            let last = try Row.fetchOne(
-                db,
-                sql: """
-                    SELECT percentage_used, measured_at FROM storage_measurements
-                    WHERE device_id = ? ORDER BY seq DESC LIMIT 1
-                    """,
-                arguments: [deviceID])
-            guard RecordPolicy.shouldRecord(
-                r, lastPercentageUsed: last?["percentage_used"],
-                lastAt: last.map { Date(unixMilliseconds: $0["measured_at"]) }, at: now) else { return false }
+            guard let deviceID = try Self.saveDevice(d, at: now, in: db) else { return false }
+            let last = try Self.lastKnownStorage(deviceID: deviceID, in: db)
+            guard RecordPolicy.shouldRecord(r, last: last, at: now) else { return false }
             try db.execute(
                 sql: """
                     INSERT INTO storage_measurements (
@@ -102,13 +93,17 @@ public final class HistoryStore: Sendable {
                     UUID().uuidString, deviceID, now.unixMilliseconds, r.percentageUsed, r.bytesWritten, r.bytesRead,
                     r.powerCycles, r.powerOnHours, r.model, r.manufacturer, d.osVersion, appVersion,
                 ])
+            try Self.markSeen(deviceID: deviceID, at: now, in: db)
             return true
         }
     }
 
-    /// Creates or updates the row of a device and returns its ID. A value that could not be
-    /// read this time never replaces a known one.
-    static func saveDevice(_ d: DeviceIdentity, serial: String, at now: Date, in db: Database) throws -> String {
+    /// Creates or updates the row of a device and returns its ID, or nil for a device without a
+    /// usable serial number. A value that could not be read never replaces a known one.
+    /// The row is left alone, and nothing is written, when only `last_seen_at` would move by
+    /// less than a minute: readings can come every few seconds.
+    static func saveDevice(_ d: DeviceIdentity, at now: Date, in db: Database) throws -> String? {
+        guard let serial = trimmed(d.serial) else { return nil }
         try db.execute(
             sql: """
                 INSERT INTO devices (
@@ -120,22 +115,33 @@ public final class HistoryStore: Sendable {
                     memory_bytes = coalesce(excluded.memory_bytes, memory_bytes),
                     storage_bytes = coalesce(excluded.storage_bytes, storage_bytes),
                     last_seen_at = max(excluded.last_seen_at, last_seen_at)
+                WHERE excluded.last_seen_at >= last_seen_at + 60000
+                    OR coalesce(excluded.hardware_model, hardware_model) IS NOT hardware_model
+                    OR coalesce(excluded.chip, chip) IS NOT chip
+                    OR coalesce(excluded.memory_bytes, memory_bytes) IS NOT memory_bytes
+                    OR coalesce(excluded.storage_bytes, storage_bytes) IS NOT storage_bytes
                 """,
             arguments: [
                 "id": UUID().uuidString, "kind": d.kind.rawValue, "serial": serial,
                 "model": trimmed(d.hardwareModel), "chip": trimmed(d.chip),
                 "memory": d.memoryBytes, "storage": d.storageBytes, "now": now.unixMilliseconds,
             ])
-        guard let id = try String.fetchOne(db, sql: "SELECT id FROM devices WHERE serial = ?", arguments: [serial])
-        else { throw DatabaseError(resultCode: .SQLITE_INTERNAL) }
-        return id
+        return try String.fetchOne(db, sql: "SELECT id FROM devices WHERE serial = ?", arguments: [serial])
+    }
+
+    /// A device is seen at least as late as its measurements.
+    private static func markSeen(deviceID: String, at now: Date, in db: Database) throws {
+        try db.execute(
+            sql: "UPDATE devices SET last_seen_at = :now WHERE id = :device AND last_seen_at < :now",
+            arguments: ["now": now.unixMilliseconds, "device": deviceID])
     }
 
     private static func lastKnownBattery(deviceID: String, in db: Database) throws -> LastKnownBattery? {
         func lastRead(_ column: String) -> String {
             """
             (SELECT \(column) FROM battery_measurements
-             WHERE device_id = :device AND \(column) IS NOT NULL ORDER BY seq DESC LIMIT 1) AS \(column)
+             WHERE device_id = :device AND seq > :change AND \(column) IS NOT NULL
+             ORDER BY seq DESC LIMIT 1) AS \(column)
             """
         }
         return try Row.fetchOne(
@@ -145,11 +151,39 @@ public final class HistoryStore: Sendable {
                     \(lastRead("battery_serial"))
                 FROM battery_measurements WHERE device_id = :device ORDER BY seq DESC LIMIT 1
                 """,
-            arguments: ["device": deviceID]
+            arguments: ["device": deviceID, "change": try lastRowOfEarlierBattery(deviceID: deviceID, in: db)]
         ).map { row in
             LastKnownBattery(
                 measuredAt: Date(unixMilliseconds: row["measured_at"]), cycleCount: row["cycle_count"],
                 osHealthPercent: row["os_health_percent"], batterySerial: row["battery_serial"])
+        }
+    }
+
+    /// The `seq` of the last row that names a battery other than the latest known one, or 0.
+    /// Values up to that row say nothing about the battery now in the device.
+    private static func lastRowOfEarlierBattery(deviceID: String, in db: Database) throws -> Int64 {
+        try Int64.fetchOne(
+            db,
+            sql: """
+                SELECT max(seq) FROM battery_measurements
+                WHERE device_id = :device AND battery_serial <> (
+                    SELECT battery_serial FROM battery_measurements
+                    WHERE device_id = :device AND battery_serial IS NOT NULL ORDER BY seq DESC LIMIT 1)
+                """,
+            arguments: ["device": deviceID]) ?? 0
+    }
+
+    private static func lastKnownStorage(deviceID: String, in db: Database) throws -> LastKnownStorage? {
+        try Row.fetchOne(
+            db,
+            sql: """
+                SELECT measured_at, percentage_used FROM storage_measurements
+                WHERE device_id = ? ORDER BY seq DESC LIMIT 1
+                """,
+            arguments: [deviceID]
+        ).map { row in
+            LastKnownStorage(
+                measuredAt: Date(unixMilliseconds: row["measured_at"]), percentageUsed: row["percentage_used"])
         }
     }
 
@@ -193,17 +227,21 @@ public final class HistoryStore: Sendable {
         }
     }
 
-    /// The health the OS reported last, never an estimate, and when that was recorded.
+    /// The health the OS last reported for the battery now in the device, never an estimate,
+    /// and when that was recorded.
     public func lastKnownOSHealth(serial: String) throws -> (percent: Int, measuredAt: Date)? {
         try database.read { db in
-            try Row.fetchOne(
+            guard let deviceID = try String.fetchOne(
+                db, sql: "SELECT id FROM devices WHERE serial = ?", arguments: [Self.trimmed(serial)])
+            else { return nil }
+            return try Row.fetchOne(
                 db,
                 sql: """
                     SELECT os_health_percent, measured_at FROM battery_measurements
-                    WHERE device_id = (SELECT id FROM devices WHERE serial = ?) AND os_health_percent IS NOT NULL
+                    WHERE device_id = ? AND seq > ? AND os_health_percent IS NOT NULL
                     ORDER BY seq DESC LIMIT 1
                     """,
-                arguments: [Self.trimmed(serial)]
+                arguments: [deviceID, try Self.lastRowOfEarlierBattery(deviceID: deviceID, in: db)]
             ).map { ($0["os_health_percent"], Date(unixMilliseconds: $0["measured_at"])) }
         }
     }
