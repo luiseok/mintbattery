@@ -10,6 +10,10 @@ struct StorageReadingTests {
         }
     }
 
+    private func text(_ buffer: [CChar]) -> String {
+        String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
     @Test func convertsRawCounters() {
         var raw = mb_nvme_smart()
         raw.percentageUsed = 2
@@ -28,7 +32,8 @@ struct StorageReadingTests {
     @Test func keepsWearAbove100() {
         var raw = mb_nvme_smart()
         raw.percentageUsed = 255
-        #expect(StorageReading(raw: raw).percentageUsed == 255)
+        raw.bytesWritten = 1
+        #expect(StorageReading(raw: raw)?.percentageUsed == 255)
     }
 
     @Test func clampsOversizedCounters() {
@@ -38,31 +43,35 @@ struct StorageReadingTests {
         raw.powerCycles = .max
         raw.powerOnHours = .max
         let reading = StorageReading(raw: raw)
-        #expect(reading.bytesWritten == .max)
-        #expect(reading.bytesRead == .max)
-        #expect(reading.powerCycles == .max)
-        #expect(reading.powerOnHours == .max)
+        #expect(reading?.bytesWritten == .max)
+        #expect(reading?.bytesRead == .max)
+        #expect(reading?.powerCycles == .max)
+        #expect(reading?.powerOnHours == .max)
     }
 
     @Test func emptyNamesBecomeNil() {
-        let reading = StorageReading(raw: mb_nvme_smart())
-        #expect(reading.model == nil)
-        #expect(reading.manufacturer == nil)
+        var raw = mb_nvme_smart()
+        raw.bytesWritten = 1
+        let reading = StorageReading(raw: raw)
+        #expect(reading?.model == nil)
+        #expect(reading?.manufacturer == nil)
     }
 
     @Test func namesAreTrimmedAndBlankBecomesNil() {
         var raw = mb_nvme_smart()
+        raw.bytesWritten = 1
         fill(&raw.modelName, with: "  TESTSSD01 \n")
         fill(&raw.manufacturer, with: "    ")
         let reading = StorageReading(raw: raw)
-        #expect(reading.model == "TESTSSD01")
-        #expect(reading.manufacturer == nil)
+        #expect(reading?.model == "TESTSSD01")
+        #expect(reading?.manufacturer == nil)
     }
 
     @Test func unterminatedNameStaysInsideTheBuffer() {
         var raw = mb_nvme_smart()
-        withUnsafeMutableBytes(of: &raw.modelName) { $0.initializeMemory(as: UInt8.self, repeating: UInt8(ascii: "A")) }
-        #expect(StorageReading(raw: raw).model == String(repeating: "A", count: 64))
+        raw.bytesWritten = 1
+        withUnsafeMutableBytes(of: &raw.modelName) { _ = $0.initializeMemory(as: UInt8.self, repeating: UInt8(ascii: "A")) }
+        #expect(StorageReading(raw: raw)?.model == String(repeating: "A", count: 64))
     }
 
     @Test func counterConversionSaturatesInsteadOfWrapping() {
@@ -75,8 +84,39 @@ struct StorageReadingTests {
         #expect(mb_nvme_data_units_to_bytes([0, 1]) == .max)
     }
 
-    @Test func readerNeverCrashes() {
+    @Test func zeroBytesWrittenMeansNotReported() {
+        var raw = mb_nvme_smart()
+        raw.percentageUsed = 1
+        raw.powerCycles = 5
+        #expect(StorageReading(raw: raw) == nil)
+    }
+
+    @Test func canBuildAReadingOutsideTheModule() {
+        let reading = StorageReading(percentageUsed: 1, bytesWritten: 2, bytesRead: 3, powerCycles: 4, powerOnHours: 5)
+        #expect(reading.model == nil && reading.manufacturer == nil)
+    }
+
+    @Test func longNamesAreCutAtACharacterBoundary() {
+        var buffer = [CChar](repeating: 0x7f, count: 8)
+        // 6 ASCII bytes then "é" (2 bytes): cutting at 7 bytes would split it.
+        mb_copy_name("aaaaaaé", &buffer, buffer.count)
+        #expect(text(buffer) == "aaaaaa")
+        mb_copy_name("  TESTSSD01   ", &buffer, buffer.count)
+        #expect(text(buffer) == "TESTSSD")
+    }
+
+    @Test func parallelReadsAgree() async {
+        let results = await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<8 { group.addTask { InternalStorageReader().read() != nil } }
+            return await group.reduce(into: [Bool]()) { $0.append($1) }
+        }
+        #expect(Set(results).count == 1)
+    }
+
+    @Test func aReadingHasSaneValues() {
         // Virtual Macs and runners without SMART data return nil.
-        if let reading = InternalStorageReader().read() { #expect(reading.percentageUsed >= 0) }
+        guard let reading = InternalStorageReader().read() else { return }
+        #expect(reading.bytesWritten > 0)
+        #expect((0...255).contains(reading.percentageUsed))
     }
 }

@@ -1,6 +1,8 @@
 #include "StorageBridge.h"
 
+#include <pthread.h>
 #include <string.h>
+#include <unistd.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IOCFPlugIn.h>
@@ -18,16 +20,25 @@ uint64_t mb_nvme_data_units_to_bytes(const uint64_t units[2]) {
     return n > UINT64_MAX / kDataUnitBytes ? UINT64_MAX : n * kDataUnitBytes;
 }
 
-// Copies a CFString into dst (always terminated), trimming the space padding
-// IOKit leaves on fixed-width identify fields. Returns silently on any problem.
+void mb_copy_name(const char *src, char *dst, size_t dstSize) {
+    if (dstSize == 0) return;
+    while (*src == ' ') src++;
+    size_t len = strlen(src);
+    while (len > 0 && src[len - 1] == ' ') len--;
+    if (len > dstSize - 1) {
+        len = dstSize - 1;
+        while (len > 0 && ((unsigned char)src[len] & 0xC0) == 0x80) len--;
+    }
+    memcpy(dst, src, len);
+    dst[len] = '\0';
+}
+
+// Copies a CFString into dst; anything unexpected leaves dst untouched.
 static void copyTrimmed(CFTypeRef value, char *dst, size_t dstSize) {
     if (!value || CFGetTypeID(value) != CFStringGetTypeID()) return;
     char buf[128];
     if (!CFStringGetCString((CFStringRef)value, buf, sizeof(buf), kCFStringEncodingUTF8)) return;
-    size_t len = strnlen(buf, sizeof(buf));
-    while (len > 0 && buf[len - 1] == ' ') buf[--len] = '\0';
-    // strlcpy bounds the copy and terminates; an over-long name is truncated.
-    strlcpy(dst, buf, dstSize);
+    mb_copy_name(buf, dst, dstSize);
 }
 
 static void readIdentity(io_service_t service, mb_nvme_smart *out) {
@@ -44,6 +55,8 @@ static void readIdentity(io_service_t service, mb_nvme_smart *out) {
         kIORegistryIterateRecursively | kIORegistryIterateParents);
     if (characteristics) {
         if (CFGetTypeID(characteristics) == CFDictionaryGetTypeID()) {
+            // This dictionary also holds an identifier equal to the serial
+            // number; only the vendor name is taken, the rest is discarded.
             copyTrimmed(CFDictionaryGetValue((CFDictionaryRef)characteristics, CFSTR("vendor-name")),
                         out->manufacturer, sizeof(out->manufacturer));
         }
@@ -51,37 +64,43 @@ static void readIdentity(io_service_t service, mb_nvme_smart *out) {
     }
 }
 
-static int isInternal(io_service_t service) {
+enum { kNotInternal = 0, kInternalOther = 1, kBuiltIn = 2 };
+
+// The built-in SSD on Apple silicon is the internal device on "Apple Fabric".
+static int classify(io_service_t service) {
     CFTypeRef props = IORegistryEntryCreateCFProperty(
         service, CFSTR("Protocol Characteristics"), kCFAllocatorDefault, 0);
-    if (!props) return 0;
-    int internal = 0;
+    if (!props) return kNotInternal;
+    int kind = kNotInternal;
     if (CFGetTypeID(props) == CFDictionaryGetTypeID()) {
         CFTypeRef where = CFDictionaryGetValue((CFDictionaryRef)props, CFSTR("Physical Interconnect Location"));
-        internal = where && CFGetTypeID(where) == CFStringGetTypeID()
-            && CFEqual(where, CFSTR("Internal"));
+        CFTypeRef bus = CFDictionaryGetValue((CFDictionaryRef)props, CFSTR("Physical Interconnect"));
+        if (where && CFGetTypeID(where) == CFStringGetTypeID() && CFEqual(where, CFSTR("Internal"))) {
+            kind = (bus && CFGetTypeID(bus) == CFStringGetTypeID() && CFEqual(bus, CFSTR("Apple Fabric")))
+                ? kBuiltIn : kInternalOther;
+        }
     }
     CFRelease(props);
-    return internal;
+    return kind;
 }
 
-static int readFromService(io_service_t service, mb_nvme_smart *out) {
+// Returns kIOReturnSuccess when `out` was filled; otherwise the failure code.
+static IOReturn readFromService(io_service_t service, mb_nvme_smart *out) {
     IOCFPlugInInterface **plugin = NULL;
     SInt32 score = 0;
-    if (IOCreatePlugInInterfaceForService(service, kIONVMeSMARTUserClientTypeID,
-                                          kIOCFPlugInInterfaceID, &plugin, &score) != KERN_SUCCESS
-        || !plugin) {
-        return 0;
-    }
+    IOReturn rc = IOCreatePlugInInterfaceForService(service, kIONVMeSMARTUserClientTypeID,
+                                                    kIOCFPlugInInterfaceID, &plugin, &score);
+    if (rc != kIOReturnSuccess || !plugin) return rc != kIOReturnSuccess ? rc : kIOReturnError;
 
-    int ok = 0;
+    rc = kIOReturnError;
     IONVMeSMARTInterface **smart = NULL;
     HRESULT hr = (*plugin)->QueryInterface(plugin, CFUUIDGetUUIDBytes(kIONVMeSMARTInterfaceID),
                                            (LPVOID *)&smart);
     if (hr == S_OK && smart) {
         NVMeSMARTData data;
         memset(&data, 0, sizeof(data));
-        if ((*smart)->SMARTReadData(smart, &data) == kIOReturnSuccess) {
+        rc = (*smart)->SMARTReadData(smart, &data);
+        if (rc == kIOReturnSuccess) {
             // Copy out of the packed struct before use.
             uint64_t read[2] = {data.DATA_UNITS_READ[0], data.DATA_UNITS_READ[1]};
             uint64_t written[2] = {data.DATA_UNITS_WRITTEN[0], data.DATA_UNITS_WRITTEN[1]};
@@ -93,31 +112,54 @@ static int readFromService(io_service_t service, mb_nvme_smart *out) {
             out->powerOnHours = mb_nvme_counter(hours);
             out->percentageUsed = data.PERCENTAGE_USED;
             readIdentity(service, out);
-            ok = 1;
         }
         (*smart)->Release(smart);
     }
     IODestroyPlugInInterface(plugin);
-    return ok;
+    return rc;
 }
+
+// macOS allows one open SMART client per drive, so a concurrent reader (even
+// another process) can get NoResources; retry only that, briefly.
+static int readWithRetry(io_service_t service, mb_nvme_smart *out) {
+    for (int attempt = 1; attempt <= 5; attempt++) {
+        IOReturn rc = readFromService(service, out);
+        if (rc == kIOReturnSuccess) return 1;
+        memset(out, 0, sizeof(*out)); // never leave a partial fill behind
+        if (rc != kIOReturnNoResources) return 0;
+        if (attempt < 5) usleep(50000);
+    }
+    return 0;
+}
+
+static pthread_mutex_t gReadLock = PTHREAD_MUTEX_INITIALIZER;
 
 int mb_read_internal_nvme_smart(mb_nvme_smart *out) {
     if (!out) return 0;
     memset(out, 0, sizeof(*out));
 
+    pthread_mutex_lock(&gReadLock);
     io_iterator_t iterator = IO_OBJECT_NULL;
-    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDevice"),
-                                     &iterator) != KERN_SUCCESS) {
-        return 0;
-    }
-
     int ok = 0;
-    io_service_t service;
-    while (!ok && (service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
-        if (isInternal(service)) ok = readFromService(service, out);
-        IOObjectRelease(service);
-        if (!ok) memset(out, 0, sizeof(*out)); // never leave a partial fill behind
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDevice"),
+                                     &iterator) == KERN_SUCCESS) {
+        // Pass 1: the built-in SSD (a failure there is final). Pass 2: any other internal drive.
+        for (int want = kBuiltIn; want >= kInternalOther && !ok; want--) {
+            IOIteratorReset(iterator);
+            io_service_t service;
+            int decided = 0;
+            while (!decided && (service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
+                int kind = classify(service);
+                if (want == kBuiltIn ? kind == kBuiltIn : kind != kNotInternal) {
+                    ok = readWithRetry(service, out);
+                    decided = want == kBuiltIn || ok;
+                }
+                IOObjectRelease(service);
+            }
+            if (decided && !ok) break;
+        }
+        IOObjectRelease(iterator);
     }
-    IOObjectRelease(iterator);
+    pthread_mutex_unlock(&gReadLock);
     return ok;
 }

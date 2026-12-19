@@ -11,8 +11,20 @@ public struct StorageReading: Equatable, Sendable {
     public var powerOnHours: Int64
     public var model: String?
     public var manufacturer: String?
+
+    public init(percentageUsed: Int, bytesWritten: Int64, bytesRead: Int64, powerCycles: Int64,
+                powerOnHours: Int64, model: String? = nil, manufacturer: String? = nil) {
+        self.percentageUsed = percentageUsed
+        self.bytesWritten = bytesWritten
+        self.bytesRead = bytesRead
+        self.powerCycles = powerCycles
+        self.powerOnHours = powerOnHours
+        self.model = model
+        self.manufacturer = manufacturer
+    }
 }
 
+/// `read()` can block for a fraction of a second; keep it off the main thread.
 public protocol StorageReadingSource: Sendable { func read() -> StorageReading? }
 
 /// Reads the internal NVMe SSD through IOKit. Any failure is nil.
@@ -27,7 +39,10 @@ public struct InternalStorageReader: StorageReadingSource {
 }
 
 extension StorageReading {
-    init(raw: mb_nvme_smart) {
+    /// Nil when no bytes written are reported: a drive in use cannot have written
+    /// nothing, so zero means "not reported".
+    init?(raw: mb_nvme_smart) {
+        guard raw.bytesWritten > 0 else { return nil }
         percentageUsed = Int(raw.percentageUsed)
         bytesWritten = Self.clamped(raw.bytesWritten)
         bytesRead = Self.clamped(raw.bytesRead)
