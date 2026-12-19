@@ -31,6 +31,19 @@ public struct DeviceIdentity: Equatable, Sendable {
         self.osVersion = osVersion
     }
 
+    /// From what an iPhone or iPad says about itself, with the keys of lockdown. Nil for other
+    /// kinds of devices, and if the model or the version is missing.
+    public init?(iosProperties properties: [String: Any]) {
+        func text(_ key: String, _ usable: (String?) -> String?) -> String? { usable(properties[key] as? String) }
+        guard let model = text("ProductType", DeviceText.other), let version = text("ProductVersion", DeviceText.other)
+        else { return nil }
+        let kind: DeviceKind
+        if model.hasPrefix("iPhone") { kind = .iphone } else if model.hasPrefix("iPad") { kind = .ipad } else { return nil }
+        self.init(
+            kind: kind, serial: text("SerialNumber", DeviceText.serial), hardwareModel: model,
+            deviceName: text("DeviceName", DeviceText.other), osVersion: version)
+    }
+
     public static func thisMac() -> DeviceIdentity {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         return DeviceIdentity(

@@ -812,7 +812,7 @@ struct MacMonitorTests {
 
     @Test func runFollowsVisibility() async {
         let waits = FakeWait()
-        monitor.wait = waits.wait
+        monitor.pause.wait = waits.wait
         let run = Task { await monitor.run() }
         #expect(await waits.next() == .seconds(60))
         #expect(battery.reads == 1)
@@ -834,7 +834,7 @@ struct MacMonitorTests {
 
     @Test func realWaitsEndEarly() async {
         let (begun, beginning) = AsyncStream<Void>.makeStream()
-        monitor.wait = { [wait = monitor.wait] in
+        monitor.pause.wait = { [wait = monitor.pause.wait] in
             beginning.yield()
             try await wait($0)
         }
@@ -853,7 +853,7 @@ struct MacMonitorTests {
 
     @Test func becomingVisibleDuringATickShortensTheNextWait() async {
         let waits = FakeWait()
-        monitor.wait = waits.wait
+        monitor.pause.wait = waits.wait
         let gate = Gate()
         osHealth.gate = gate
         let run = Task { await monitor.run() }
@@ -868,7 +868,7 @@ struct MacMonitorTests {
 
     @Test func runCanRestartWhileACancelledOneIsEnding() async {
         let waits = FakeWait()
-        monitor.wait = waits.wait
+        monitor.pause.wait = waits.wait
         let gate = Gate(opensOnCancellation: false)
         osHealth.gate = gate
         let old = Task { await monitor.run() }
@@ -890,7 +890,7 @@ struct MacMonitorTests {
 
     @Test func overlappingRunsKeepTheWakeUp() async {
         let waits = FakeWait()
-        monitor.wait = waits.wait
+        monitor.pause.wait = waits.wait
         let first = Task { await monitor.run() }
         _ = await waits.next()
         let second = Task { await monitor.run() }

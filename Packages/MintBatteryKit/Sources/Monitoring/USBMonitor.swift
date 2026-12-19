@@ -1,0 +1,237 @@
+import Foundation
+import History
+import Measurement
+import Observation
+
+/// Measures the iPhones and iPads connected over USB, and records the results. Each device is
+/// read on its own, so that none waits for another. A read that takes too long is given up, but
+/// cannot be stopped: until it ends, the device is not read again.
+@MainActor @Observable public final class USBMonitor {
+    /// In the order in which they were plugged in.
+    public private(set) var devices: [ConnectedDevice] = []
+    /// Goes up whenever something was stored: the sign to query the history again.
+    public private(set) var historyRevision = 0
+    /// Saving failed three times in a row.
+    public private(set) var isSavingFailing = false
+    /// Whether the window or the menu bar popup is visible.
+    public var isVisible = false {
+        didSet {
+            guard isVisible && !oldValue else { return }
+            // A failed read still has to wait for its time.
+            for connection in connections.values where !connection.schedule.hasFailed { connection.schedule = Schedule() }
+            pause.end()
+        }
+    }
+
+    private let source: any USBDeviceSource
+    private let store: HistoryStore?
+    private let app: AppVersion
+    private let readTimeout: Duration
+
+    /// By UDID, one for each of `devices`.
+    private var connections: [String: Connection] = [:]
+    private var lists = (begun: 0, shown: 0)
+    private var savingFailures = SavingFailures()
+    let pause = Pause()
+    /// Whether devices may have changed since `run()` last asked for the list.
+    private(set) var hasChanged = false
+
+    private final class Connection {
+        let attachment: USBAttachment
+        let session: any USBSession
+        var schedule = Schedule()
+        /// Takes the result of a read, and ends at the time limit at the latest.
+        var measuring: Task<Void, Never>?
+        /// Whether a read of the session has not ended yet. It can outlast `measuring`.
+        var isReading = false
+        var serial: String?
+        var batterySerial: String?
+        /// The last value the OS reported for the battery since the device was plugged in.
+        var osHealth: HealthValue?
+
+        init(_ attachment: USBAttachment, session: any USBSession) {
+            self.attachment = attachment
+            self.session = session
+        }
+    }
+
+    /// `readTimeout` is the limit for one read of a device, however many steps it has.
+    public init(
+        source: any USBDeviceSource, store: HistoryStore?, app: AppVersion, readTimeout: Duration = .seconds(15)
+    ) {
+        self.source = source
+        self.store = store
+        self.app = app
+        self.readTimeout = readTimeout
+    }
+
+    // MARK: - When to measure
+
+    /// Looks which devices are there, and reads those that are due.
+    public func tick(now: Date) async {
+        for measuring in await start(now: now) { await measuring.value }
+    }
+
+    /// Reads a device also if it is not due. Calls made during a read share its result.
+    public func measureNow(udid: String, now: Date) async {
+        guard let connection = connections[udid] else { return }
+        if !isBusy(udid: udid) { measure(connection, now: now) }
+        await connection.measuring?.value
+    }
+
+    /// Call this after the records of a connected device were deleted.
+    public func startNewHistory(udid: String, now: Date) async {
+        historyRevision += 1
+        // What is running may have saved its values before the deletion.
+        await connections[udid]?.measuring?.value
+        await measureNow(udid: udid, now: now)
+    }
+
+    /// Ticks when a device is plugged in or unplugged, and every 5 seconds while visible or every
+    /// 60 seconds otherwise, until cancelled. Reads go on meanwhile. `MacMonitor.run()` keeps App
+    /// Nap away from the whole app.
+    public func run() async {
+        let changes = Task { [source] in
+            for await _ in source.changes() {
+                hasChanged = true
+                pause.end()
+            }
+        }
+        defer { changes.cancel() }
+        while !Task.isCancelled {
+            hasChanged = false
+            _ = await start(now: .now)
+            if !hasChanged, !Task.isCancelled { await pause(.seconds(isVisible ? 5 : 60)) }
+        }
+    }
+
+    private func start(now: Date) async -> [Task<Void, Never>] {
+        await updateList()
+        return connections.values
+            .filter { !isBusy(udid: $0.attachment.udid) && $0.schedule.isDue(at: now) }
+            .map { measure($0, now: now) }
+    }
+
+    func isBusy(udid: String) -> Bool {
+        guard let connection = connections[udid] else { return false }
+        return connection.measuring != nil || connection.isReading
+    }
+
+    // MARK: - Devices
+
+    private func updateList() async {
+        lists.begun += 1
+        let number = lists.begun
+        guard let attachments = await source.attachedDevices(), number > lists.shown else { return }
+        lists.shown = number
+        // Between unplugging and plugging in again a device can be listed twice.
+        let attached = Dictionary(attachments.map { ($0.udid, $0) }) { $0.connection > $1.connection ? $0 : $1 }
+
+        for (udid, connection) in connections where attached[udid] != connection.attachment {
+            connection.session.close()
+            connections[udid] = nil
+            devices.removeAll { $0.id == udid }
+        }
+        for attachment in attachments where connections[attachment.udid] == nil && attached[attachment.udid] == attachment {
+            connections[attachment.udid] = Connection(attachment, session: source.session(for: attachment))
+            devices.append(ConnectedDevice(id: attachment.udid))
+        }
+    }
+
+    /// Does nothing once the device has been unplugged, also if it is there again.
+    private func update(_ connection: Connection, _ change: (inout ConnectedDevice) -> Void) {
+        let udid = connection.attachment.udid
+        guard connections[udid] === connection, let index = devices.firstIndex(where: { $0.id == udid }) else { return }
+        change(&devices[index])
+    }
+
+    // MARK: - Measuring
+
+    @discardableResult
+    private func measure(_ connection: Connection, now: Date) -> Task<Void, Never> {
+        let task = Task {
+            await take(await read(connection), from: connection, now: now)
+            connection.measuring = nil
+        }
+        connection.measuring = task
+        return task
+    }
+
+    /// Nil if the read did not end in time. What it gives later is not used.
+    private func read(_ connection: Connection) async -> USBReadResult? {
+        let (results, first) = AsyncStream<USBReadResult?>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        connection.isReading = true
+        Task {
+            first.yield(await connection.session.read())
+            connection.isReading = false
+        }
+        let limit = Task { [readTimeout] in
+            try? await Task.sleep(for: readTimeout)
+            first.yield(nil)
+        }
+        defer { limit.cancel() }
+        for await result in results { return result }
+        return nil
+    }
+
+    private func take(_ result: USBReadResult?, from connection: Connection, now: Date) async {
+        switch result {
+        case .ok(let identity, let reading) where connection.serial == nil || connection.serial == identity.serial:
+            connection.serial = identity.serial
+            let isSaved = await show(identity, reading, of: connection, now: now)
+            if isSaved || isVisible {
+                connection.schedule.succeeded(at: now, next: isVisible ? 5 : 3_600)
+            } else {
+                connection.schedule.failed(at: now)
+            }
+        case .needsTrust:
+            connection.schedule.succeeded(at: now, next: isVisible ? 5 : 60)
+            update(connection) { $0.state = .needsTrust }
+        case .ok, .failed, nil:
+            // The serial number may not change: a device could write into the histories of others.
+            connection.schedule.failed(at: now)
+            await updateList()      // it may just have been unplugged
+            update(connection) { $0.state = .unresponsive }
+        }
+    }
+
+    /// Returns false if the reading should have been saved but was not.
+    private func show(
+        _ identity: DeviceIdentity, _ reading: BatteryReading?, of connection: Connection, now: Date
+    ) async -> Bool {
+        var health = devices.first { $0.id == connection.attachment.udid }?.health
+        if let serial = reading?.batterySerial {
+            if let known = connection.batterySerial, known != serial {
+                connection.osHealth = nil
+                health = nil
+            }
+            connection.batterySerial = serial
+        }
+        if let percent = reading?.osHealthPercent {
+            connection.osHealth = HealthValue(percent: Double(percent), origin: .os, checkedAt: now)
+        }
+        if let reported = connection.osHealth {
+            health = reported
+        } else if let store {
+            health = await store.storedHealth(of: identity, batterySerial: connection.batterySerial, insteadOf: health)
+        }
+        if health?.origin != .os {
+            health = reading?.estimatedHealthPercent.map { HealthValue(percent: $0, origin: .estimated, checkedAt: now) }
+        }
+        update(connection) {
+            $0.state = .ready
+            $0.identity = identity
+            $0.battery = reading
+            $0.health = reading == nil ? nil : health
+            $0.checkedAt = now
+        }
+
+        guard let store, let reading,
+              let measurement = BatteryMeasurement(reading, of: identity, at: now, app: app) else { return true }
+        let stored = await offMainActor { try? store.recordBattery(measurement) }
+        savingFailures.add(.battery, failed: stored == nil)
+        isSavingFailing = savingFailures.areLasting
+        if stored == true { historyRevision += 1 }
+        return stored != nil
+    }
+}

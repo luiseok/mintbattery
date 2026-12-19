@@ -3,14 +3,6 @@ import History
 import Measurement
 import Observation
 
-/// The health to show for a battery, and when it was read.
-public struct HealthValue: Equatable, Sendable {
-    public enum Origin: Sendable { case os, estimated }
-    public let percent: Double
-    public let origin: Origin
-    public let checkedAt: Date
-}
-
 /// Decides when this Mac is measured, and records the results. Readers and the store block,
 /// so they are only called off the main actor; everything else here happens on it.
 @MainActor @Observable public final class MacMonitor {
@@ -33,7 +25,7 @@ public struct HealthValue: Equatable, Sendable {
     public private(set) var isSavingFailing = false
     /// Whether the window or the menu bar popup is visible.
     public var isVisible = false {
-        didSet { if isVisible && !oldValue { waits.forEach { $0.cancel() } } }
+        didSet { if isVisible && !oldValue { pause.end() } }
     }
 
     private let batteryReader: any MacBatteryReading
@@ -44,10 +36,7 @@ public struct HealthValue: Equatable, Sendable {
 
     private var ticking: Task<Void, Never>?
     private var measuringNow: Task<Void, Never>?
-    /// The waits of `run()` between two ticks; more than one only while calls overlap.
-    private var waits: Set<Task<Void, Never>> = []
-    /// Tests replace this to control those waits. The tolerance lets the system combine wake-ups.
-    var wait: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0, tolerance: $0 / 10) }
+    let pause = Pause()
 
     /// The last value the OS reported for the current battery since the app started.
     private var osHealth: HealthValue?
@@ -85,7 +74,7 @@ public struct HealthValue: Equatable, Sendable {
             ticking = nil
         }
         ticking = task
-        await Self.finish(task)
+        await task.finish()
     }
 
     /// Reads everything, after a running tick has ended. Calls made meanwhile share the result.
@@ -125,16 +114,8 @@ public struct HealthValue: Equatable, Sendable {
             }
             await tick(now: .now)
             if Task.isCancelled { return }
-            let task = Task { [wait, isVisible] in _ = try? await wait(.seconds(isVisible ? 5 : 60)) }
-            waits.insert(task)   // `isVisible` cancels it to end the wait early
-            await Self.finish(task)
-            waits.remove(task)
+            await pause(.seconds(isVisible ? 5 : 60))
         }
-    }
-
-    /// Waits for a task, and passes on a cancellation of the caller.
-    private static func finish(_ task: Task<Void, Never>) async {
-        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
     // MARK: - Measuring
@@ -145,14 +126,14 @@ public struct HealthValue: Equatable, Sendable {
         /// Whether something was stored, or nil if that failed or there is no store.
         func save(_ kind: SavingFailures.Kind, _ call: @escaping @Sendable (HistoryStore) throws -> Bool) async -> Bool? {
             guard let store else { return nil }
-            let result = await Self.offMainActor { try? call(store) }
+            let result = await offMainActor { try? call(store) }
             savingFailures.add(kind, failed: result == nil)
             isSavingFailing = savingFailures.areLasting
             if result == true { stored = true }
             return result
         }
 
-        let result = await Self.offMainActor { [batteryReader] in batteryReader.read() }
+        let result = await offMainActor { [batteryReader] in batteryReader.read() }
         let reading: BatteryReading? = if case .reading(let reading) = result { reading } else { nil }
         battery = reading
         switch result {
@@ -184,7 +165,9 @@ public struct HealthValue: Equatable, Sendable {
                 sampleSchedule.succeeded(at: now, next: 60)
             }
 
-            if osHealth == nil { await showStoredHealth() }
+            if osHealth == nil, let store {
+                health = await store.storedHealth(of: identity, batterySerial: batterySerial, insteadOf: health)
+            }
             if everything || osHealthSchedule.isDue(at: now) {
                 let values = await osHealthReader.readHealth()
                 if values.percent == nil, Task.isCancelled { return }   // Unknown rather than unreadable: stays due.
@@ -213,7 +196,7 @@ public struct HealthValue: Equatable, Sendable {
 
         if everything || storageSchedule.isDue(at: now) {
             var succeeded = false
-            if let reading = await Self.offMainActor({ [storageReader] in storageReader.read() }) {
+            if let reading = await offMainActor({ [storageReader] in storageReader.read() }) {
                 storage = reading
                 let saved = await save(.storage) { [identity] in try $0.recordStorage(reading, of: identity, at: now) }
                 succeeded = saved != nil || store == nil
@@ -221,22 +204,6 @@ public struct HealthValue: Equatable, Sendable {
             if succeeded { storageSchedule.succeeded(at: now, next: 3_600) } else { storageSchedule.failed(at: now) }
         }
         hasMeasured = true
-    }
-
-    /// Shows the last value the OS reported before the app started. It is looked up every time,
-    /// because a serial number read later can show that it belongs to an earlier battery. When
-    /// the lookup fails, what is shown stays.
-    private func showStoredHealth() async {
-        guard let store else { return }
-        let lookup = await Self.offMainActor { [identity, batterySerial] in
-            Result { try store.lastKnownOSHealth(of: identity, batterySerial: batterySerial) }
-        }
-        guard case .success(let known) = lookup else { return }
-        if let known {
-            health = HealthValue(percent: Double(known.percent), origin: .os, checkedAt: known.reportedAt)
-        } else if health?.origin == .os {
-            health = nil
-        }
     }
 
     /// Makes the OS health due when the battery was replaced or went through a cycle.
@@ -257,42 +224,4 @@ public struct HealthValue: Equatable, Sendable {
         defer { known = new }
         return known != nil && known != new
     }
-
-    @concurrent private nonisolated static func offMainActor<T: Sendable>(_ body: @Sendable () -> T) async -> T { body() }
-}
-
-/// When something is due again.
-private struct Schedule {
-    private var last: (time: Date, interval: TimeInterval)?
-    private var failures = 0
-
-    /// Counts in both directions, so that a corrected clock cannot stop anything for long. Half
-    /// a second less is enough: a slight correction must not put a sample off to the next tick.
-    func isDue(at now: Date) -> Bool {
-        guard let last else { return true }
-        return abs(now.timeIntervalSince(last.time)) >= last.interval - 0.5
-    }
-
-    mutating func succeeded(at now: Date, next interval: TimeInterval) {
-        last = (now, interval)
-        failures = 0
-    }
-
-    /// Tries again after 1, 2, 4, 8, ... minutes, at most an hour.
-    mutating func failed(at now: Date) {
-        last = (now, min(60 * pow(2, Double(failures)), 3_600))
-        failures += 1
-    }
-}
-
-/// Counts for each kind of save how many times in a row it failed. Kinds are counted apart,
-/// because one that works every few seconds would hide one that fails every hour.
-struct SavingFailures {
-    enum Kind { case battery, sample, storage, pruning }
-
-    private var counts: [Kind: Int] = [:]
-
-    var areLasting: Bool { counts.values.contains { $0 >= 3 } }
-
-    mutating func add(_ kind: Kind, failed: Bool) { counts[kind] = failed ? counts[kind, default: 0] + 1 : 0 }
 }
