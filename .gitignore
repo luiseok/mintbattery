@@ -1,0 +1,49 @@
+# macOS
+.DS_Store
+
+# Xcode
+DerivedData/
+build/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+*.profraw
+*.profdata
+
+# Swift Package Manager (Package.resolved is committed)
+.build/
+.swiftpm/
+
+# Release artifacts
+*.xcarchive
+*.dSYM
+*.dSYM.zip
+*.dmg
+*.app
+
+# Signing and secrets
+*.p8
+*.p12
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+*.pem
+*.key
+.env
+.env.*
+!.env.example
+
+# Local databases and diagnostics (may contain serial numbers)
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.ips
+*.trace
+
+# Local-only tooling and notes
+CLAUDE.local.md
+.claude/settings.local.json
+.beads/
+*.gate.lock*
+docs/superpowers/
