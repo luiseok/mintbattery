@@ -20,14 +20,20 @@ libimobiledevice_sha256=23cc0077e221c7d991bd0eb02150a0d49199bcca1ddf059edccee9ff
 # Variables such as CPATH, CFLAGS or PKG_CONFIG_PATH, and Homebrew in PATH, would let other
 # libraries in. Start again without them.
 if [ "${1:-}" != --clean-environment ]; then
-    exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$HOME" TMPDIR="${TMPDIR:-/private/tmp}" \
-        ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} /bin/bash "$0" --clean-environment
+    environment=(PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$HOME" TMPDIR="${TMPDIR:-/private/tmp}")
+    for name in DEVELOPER_DIR http_proxy https_proxy HTTPS_PROXY all_proxy ALL_PROXY no_proxy NO_PROXY; do
+        if [ -n "${!name:-}" ]; then environment+=("$name=${!name}"); fi
+    done
+    exec /usr/bin/env -i "${environment[@]}" /bin/bash "$0" --clean-environment
 fi
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 vendor=$root/Packages/MintBatteryUSB/Vendor
 cache=$root/build/usb-libs
 log=$cache/build.log
+
+checksum() { shasum -a 256 <"$1" | cut -d ' ' -f 1; }
+this_script=$(checksum "$root/Scripts/build-usb-libs.sh")
 
 # The sources cannot be built in a path with spaces, which the repository may have.
 case $TMPDIR in *[!A-Za-z0-9/._+-]*) TMPDIR=/private/tmp ;; esac
@@ -76,20 +82,23 @@ mkdir -p "$installed/include" "$installed/lib"
 
 # get_source <name> <checksum> <address>: leaves the source in $work/<name>.
 get_source() {
-    local name=$1 expected=$2 address=$3 actual
-    local kept=$cache/${address##*/}
-    local archive=$kept
-    if [ ! -f "$kept" ]; then
-        archive=$work/${address##*/}
-        curl -q --fail --silent --show-error --location --proto =https --proto-redir =https --retry 3 \
-            --output "$archive" "$address" || fail "$address could not be downloaded."
+    local name=$1 expected=$2 address=$3 actual message
+    local kept=$cache/${address##*/} new_file=$work/${address##*/}
+    if [ -f "$kept" ]; then
+        actual=$(checksum "$kept")
+        [ "$actual" = "$expected" ] ||
+            fail "$kept has the checksum $actual, but must have $expected. The file was not opened. If you did not change it, delete it and run this script again. If you changed it on purpose, put its checksum at the top of Scripts/build-usb-libs.sh."
+    else
+        # Without --retry: with it, the curl of macOS can exit with 0 although the download failed.
+        message=$(curl -q --fail --silent --show-error --location --proto =https --proto-redir =https \
+            --output "$new_file" "$address" 2>&1) || fail "$address could not be downloaded. $message"
+        actual=$(checksum "$new_file")
+        if [ "$actual" != "$expected" ]; then
+            rm "$new_file"
+            fail "${address##*/} has the checksum $actual, but must have $expected. The file was deleted and not opened. If this happens again, do not change the checksum, but report it."
+        fi
+        mv "$new_file" "$kept"
     fi
-    actual=$(shasum -a 256 <"$archive" | cut -d ' ' -f 1)
-    if [ "$actual" != "$expected" ]; then
-        rm "$archive"
-        fail "${address##*/} has the checksum $actual, but must have $expected. The file was deleted and not opened. If this happens again, do not change the checksum, but report it."
-    fi
-    if [ "$archive" != "$kept" ]; then mv "$archive" "$kept"; fi
     mkdir "$work/$name"
     tar -xf "$kept" -C "$work/$name" --strip-components 1
 }
@@ -181,16 +190,24 @@ configure libimobiledevice --without-cython --without-readline --disable-wireles
 make -j6 -C common
 install_library
 mkdir -p "$work/headers/libimobiledevice/libimobiledevice"
-cp include/libimobiledevice/*.h "$work/headers/libimobiledevice/libimobiledevice/"
+# Only what the app needs. This version has known security holes in parts that it does not need, such
+# as AFC and Web Inspector, and without the headers nobody calls them by accident.
+for header in libimobiledevice lockdown diagnostics_relay; do
+    cp "include/libimobiledevice/$header.h" "$work/headers/libimobiledevice/libimobiledevice/"
+done
 package libimobiledevice libimobiledevice-1.0 "$work/headers/libimobiledevice"
 
 cd "$root"
-if grep -raqF "$work" "$new/Vendor"; then
-    fail "The folder of the build, $work, is in the libraries."
-fi
+# grep exits with 1 if it finds nothing, and with more if it could not read everything.
+found=$(grep -ralF "$work" "$new/Vendor") || [ $? -eq 1 ] || fail "The libraries could not be searched for local paths."
+[ -z "$found" ] || fail "The folder of the build, $work, is in $found"
+# With this the check notices libraries that are older than the script.
+echo "$this_script" >"$new/Vendor/build-script.sha256"
 "$root/Scripts/check-usb-libs.sh" "$new/Vendor"
 
 mkdir -p "${vendor%/*}"
+# An interruption between these lines would lose the old folder.
+trap '' HUP INT TERM
 if [ -e "$vendor" ]; then mv "$vendor" "$new/old"; fi
 mv "$new/Vendor" "$vendor"
 say "The libraries are in ${vendor#"$root"/}"

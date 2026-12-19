@@ -39,5 +39,8 @@ struct InterpunctTests {
             }
         }
         #expect(count > 10)
+        // The settings window shows it.
+        let notices = try String(contentsOf: root.appending(path: "THIRD_PARTY_NOTICES.md"), encoding: .utf8)
+        #expect(Self.interpuncts(in: notices).isEmpty)
     }
 }

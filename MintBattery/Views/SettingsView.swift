@@ -32,7 +32,7 @@ struct SettingsView: View {
             Section("오픈소스 라이선스") {
                 ForEach(License.all) { license in
                     LabeledContent(license.name) {
-                        Button("보기") { shownLicense = license }.accessibilityLabel("\(license.name) 라이선스 보기")
+                        Button("보기") { shownLicense = license }.accessibilityLabel("\(license.name) 보기")
                     }
                 }
             }

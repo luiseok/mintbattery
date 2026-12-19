@@ -10,6 +10,7 @@
 		4D4200000000000000000001 /* History in Frameworks */ = {isa = PBXBuildFile; productRef = 4D4200000000000000000002 /* History */; };
 		4D4200000000000000000003 /* Measurement in Frameworks */ = {isa = PBXBuildFile; productRef = 4D4200000000000000000004 /* Measurement */; };
 		4D4200000000000000000005 /* Monitoring in Frameworks */ = {isa = PBXBuildFile; productRef = 4D4200000000000000000006 /* Monitoring */; };
+		4D420000000000000000002A /* THIRD_PARTY_NOTICES.md in Resources */ = {isa = PBXBuildFile; fileRef = 4D420000000000000000002B /* THIRD_PARTY_NOTICES.md */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -32,6 +33,7 @@
 		4D4200000000000000000010 /* Tests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Tests.xcconfig; sourceTree = "<group>"; };
 		4D4200000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		4D4200000000000000000012 /* Local.xcconfig.example */ = {isa = PBXFileReference; lastKnownFileType = text; path = Local.xcconfig.example; sourceTree = "<group>"; };
+		4D420000000000000000002B /* THIRD_PARTY_NOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = THIRD_PARTY_NOTICES.md; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -74,6 +76,7 @@
 				4D4200000000000000000013 /* MintBattery */,
 				4D4200000000000000000014 /* MintBatteryTests */,
 				4D4200000000000000000018 /* Config */,
+				4D420000000000000000002B /* THIRD_PARTY_NOTICES.md */,
 				4D4200000000000000000019 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -199,6 +202,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4D420000000000000000002A /* THIRD_PARTY_NOTICES.md in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

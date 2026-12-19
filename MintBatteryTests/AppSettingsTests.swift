@@ -49,9 +49,15 @@ final class TestDefaults {
     }
 
     @Test func licensesAreInTheApp() throws {
-        let names = ["GRDB", "libimobiledevice", "libimobiledevice-glue", "libplist", "jsmn", "time64", "libusbmuxd", "OpenSSL"]
-        #expect(License.all.map(\.name) == names)
-        for license in License.all {
+        let projects = ["GRDB", "libimobiledevice", "libimobiledevice-glue", "libplist", "jsmn", "time64", "libusbmuxd", "OpenSSL"]
+        #expect(License.all.dropFirst().map(\.name) == projects)
+        let notices = try #require(License.all.first?.text)
+        for name in projects { #expect(notices.contains(name)) }
+        for part in ["Copyright (c)", "https://github.com/libimobiledevice/libplist/releases/download/", "## Replacing a USB library"] {
+            #expect(notices.contains(part))
+        }
+        #expect(!notices.contains("]("), "a link to a file leads nowhere in the app")
+        for license in License.all.dropFirst() {
             let text = try #require(license.text, "\(license.name)")
             let parts =
                 switch license.name {
