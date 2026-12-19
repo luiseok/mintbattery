@@ -71,7 +71,7 @@ private struct ConnectedStatus: View {
                 Section("배터리") {
                     // Values that were read before stay below it.
                     if let problem = device.problem { WarningLabel(text: problem) }
-                    if device.checkedAt != nil { battery } else if device.state == .reading { ReadingRow() }
+                    if device.identity != nil { battery } else if device.state == .reading { ReadingRow() }
                 }
                 ChargeSection(battery: device.battery)
                 if let identity = device.identity { DeviceSection(identity: identity) }

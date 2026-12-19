@@ -30,9 +30,6 @@ import Observation
     private let store: HistoryStore
     private let mac: MacMonitor
     private let usb: USBMonitor
-    /// The records of the devices that were connected since the app started, by UDID. They stay
-    /// known after a device is unplugged, and while it is locked.
-    private var known: [String: UUID] = [:]
     private let deleteRecords: @Sendable (UUID) throws -> Void
 
     /// Tests replace `delete` to make it fail.
@@ -53,22 +50,23 @@ import Observation
             }
         }
         if case .loaded(let devices) = query.state { loaded = devices }
-        for connected in usb.devices { known[connected.id] = device(of: connected)?.id }
     }
 
     /// Those that are neither this Mac nor connected.
     var past: [Device] {
-        let connected = usb.devices.compactMap { device(of: $0)?.id }
+        let connected = usb.devices.compactMap { device(udid: $0.id)?.id }
         return loaded.filter { !$0.isThisMac && !connected.contains($0.id) }
     }
 
-    func device(knownAs udid: String) -> Device? { known[udid].flatMap { id in loaded.first { $0.id == id } } }
-
-    func connection(of device: Device) -> ConnectedDevice? { usb.devices.first { self.device(of: $0)?.id == device.id } }
-
-    private func device(of connected: ConnectedDevice) -> Device? {
-        guard let identity = connected.identity else { return device(knownAs: connected.id) }
+    /// The records of a device that was read since the app started, also if it is unplugged or
+    /// locked now.
+    func device(udid: String) -> Device? {
+        guard let identity = usb.identities[udid] else { return nil }
         return loaded.first { $0.record.serial == identity.serial && $0.record.kind == identity.kind }
+    }
+
+    func connection(of device: Device) -> ConnectedDevice? {
+        usb.devices.first { self.device(udid: $0.id)?.id == device.id }
     }
 
     func confirmationMessage(for device: Device) -> String {

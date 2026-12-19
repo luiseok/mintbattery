@@ -181,7 +181,7 @@ struct USBMonitorTests {
         try store.breakWrites(on: "battery_measurements")
         await monitor.tick(now: start)
         monitor.isVisible = true
-        for second in [1.0, 6, 11] { await monitor.tick(now: after(second)) }
+        for second in [5.0, 10, 15] { await monitor.tick(now: after(second)) }
         #expect(usb.reads(phone) == 4)
     }
 
@@ -331,7 +331,7 @@ struct USBMonitorTests {
         usb.answer(phone, isLocked ? .needsTrust : .ok(identity(), try reading()))
         await monitor.measureNow(udid: phone, now: after(5))
         monitor.isVisible = true
-        await monitor.tick(now: after(6))
+        await monitor.tick(now: after(10))
         #expect(usb.reads(phone) == 3)
     }
 
@@ -373,6 +373,23 @@ struct USBMonitorTests {
         await monitor.tick(now: after(5))
         #expect(monitor.devices.isEmpty)
         #expect(usb.sessions(phone).map(\.closed) == [1])
+    }
+
+    /// So that it is known which device it is. It does not count as read itself.
+    @Test func identitiesOutlastTheConnection() async throws {
+        try plugIn()
+        await monitor.tick(now: start)
+        usb.unplug(phone)
+        await monitor.tick(now: after(5))
+        #expect(monitor.identities == [phone: identity()])
+        usb.answer(phone, .needsTrust)
+        usb.plugIn(phone)
+        await monitor.tick(now: after(10))
+        #expect(monitor.identities == [phone: identity()])
+        #expect(monitor.devices.map(\.identity) == [nil])
+        try plugIn(serial: "TESTDEVICE02")
+        await monitor.tick(now: after(15))
+        #expect(monitor.identities == [phone: identity(serial: "TESTDEVICE02")])
     }
 
     @Test func anUnreadableListChangesNothing() async throws {
@@ -430,7 +447,7 @@ struct USBMonitorTests {
         gate.open()
         await tick.value
         #expect(monitor.devices.first?.battery?.cycleCount == 110)
-        #expect(monitor.devices.first?.checkedAt == after(5))
+        #expect(monitor.devices.first?.health?.checkedAt == after(5))
         #expect(try rows().map(\.cycleCount) == [110])
     }
 
@@ -457,7 +474,7 @@ struct USBMonitorTests {
         try await blocked.value
         await tick.value
         #expect(try store.devices().isEmpty)
-        #expect(monitor.historyRevision == 0)
+        #expect(monitor.historyRevision == 0 && monitor.identities.isEmpty)
     }
 
     /// The source promises not to.
@@ -589,6 +606,11 @@ struct USBMonitorTests {
         monitor.isVisible = true
         for seconds in [1.0, 5, 6, 10] { await monitor.tick(now: after(hour + seconds)) }
         #expect(usb.reads(phone) == 4)
+        monitor.isVisible = false
+        for seconds in [15.0, 70, 3_609] { await monitor.tick(now: after(hour + seconds)) }
+        #expect(usb.reads(phone) == 4)
+        await monitor.tick(now: after(2 * hour + 10))
+        #expect(usb.reads(phone) == 5)
     }
 
     @Test func callsDuringAReadShareIt() async throws {

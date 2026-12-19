@@ -51,7 +51,7 @@ enum DetailTab: Hashable { case status, history, analysis }
         case .thisMac: return .thisMac
         case .connected(let udid):
             if usb.devices.contains(where: { $0.id == udid }) { return selection }
-            return recorded?.device(knownAs: udid).map { .past($0.id) } ?? .thisMac
+            return recorded?.device(udid: udid).map { .past($0.id) } ?? .thisMac
         case .past(let id):
             guard let recorded, let device = recorded.loaded.first(where: { $0.id == id }) else { return .thisMac }
             return recorded.connection(of: device).map { .connected(udid: $0.id) } ?? selection
@@ -61,12 +61,7 @@ enum DetailTab: Hashable { case status, history, analysis }
     var shownHistory: HistorySource {
         switch shown {
         case .thisMac: .device(mac.identity)
-        case .connected(let udid):
-            if let identity = usb.devices.first(where: { $0.id == udid })?.identity {
-                .device(identity)
-            } else {
-                recorded?.device(knownAs: udid).map { .record($0.id) } ?? .device(nil)
-            }
+        case .connected(let udid): .device(usb.identities[udid])
         case .past(let id): .record(id)
         }
     }
@@ -82,7 +77,7 @@ enum DetailTab: Hashable { case status, history, analysis }
     /// Its own name if it is known, or else that of its model.
     func name(of device: ConnectedDevice) -> String {
         guard let identity = device.identity else {
-            return recorded?.device(knownAs: device.id)?.name ?? String(localized: "iPhone 또는 iPad")
+            return recorded?.device(udid: device.id)?.name ?? String(localized: "iPhone 또는 iPad")
         }
         return identity.deviceName ?? identity.marketingName ?? identity.hardwareModel
     }

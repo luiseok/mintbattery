@@ -1,5 +1,3 @@
-import Measurement
-import Monitoring
 import SwiftUI
 
 struct MainWindow: View {
@@ -26,22 +24,10 @@ struct MainWindow: View {
         }
         .frame(minWidth: 620, minHeight: 360)   // the history tab beside the widest sidebar needs 605
         .background(WindowProbe.visibility { model.isWindowVisible = $0 })
-        .task(id: recorded) {
-            guard recorded.revision != nil else { return }
+        .task(id: model.revisionToShow) {
+            guard model.revisionToShow != nil else { return }
             await model.recorded?.refresh()
         }
-    }
-
-    /// What decides which devices have records, and which of these are connected.
-    private struct Recorded: Equatable {
-        let revision: Int?
-        let connected: [String: DeviceIdentity?]
-    }
-
-    private var recorded: Recorded {
-        Recorded(
-            revision: model.revisionToShow,
-            connected: Dictionary(uniqueKeysWithValues: model.usb.devices.map { ($0.id, $0.identity) }))
     }
 
     /// The history and the analysis need the store. Without it they say why they are empty.

@@ -10,10 +10,16 @@ import Testing
 final class FakePhones: USBDeviceSource {
     private struct Session: USBSession {
         let result: USBReadResult
-        func read() async -> USBReadResult { result }
+        let reads: OSAllocatedUnfairLock<Int>
+        func read() async -> USBReadResult {
+            reads.withLock { $0 += 1 }
+            return result
+        }
         func close() {}
     }
 
+    /// Of all devices.
+    let reads = OSAllocatedUnfairLock(initialState: 0)
     private let state = OSAllocatedUnfairLock<[(attachment: USBAttachment, result: USBReadResult)]>(initialState: [])
 
     func plugIn(_ udid: String, _ result: USBReadResult) {
@@ -24,7 +30,7 @@ final class FakePhones: USBDeviceSource {
 
     func attachedDevices() async -> [USBAttachment]? { state.withLock { $0.map(\.attachment) } }
     func session(for attachment: USBAttachment) -> any USBSession {
-        Session(result: state.withLock { $0.first { $0.attachment == attachment }?.result } ?? .failed)
+        Session(result: state.withLock { $0.first { $0.attachment == attachment }?.result } ?? .failed, reads: reads)
     }
     func changes() -> AsyncStream<Void> { AsyncStream { _ in } }
 }
@@ -162,9 +168,9 @@ final class FakePhones: USBDeviceSource {
         phones.plugIn("TESTUDID01", try phone())
         await update()
         model.selection = .connected(udid: "TESTUDID01")
-        let before = try #require(model.usb.devices.first?.checkedAt)
+        let before = phones.reads.withLock { $0 }
         await model.measureNow()
-        #expect(try #require(model.usb.devices.first?.checkedAt) != before)
+        #expect(phones.reads.withLock { $0 } == before + 1)
         #expect(model.mac.battery == nil)
     }
 

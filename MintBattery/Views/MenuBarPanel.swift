@@ -45,7 +45,7 @@ struct MenuBarPanel: View {
         Text(model.name(of: device)).font(.headline).lineLimit(1)
         if let problem = device.problem {
             WarningLabel(text: problem).fixedSize(horizontal: false, vertical: true)
-        } else if device.checkedAt == nil {
+        } else if device.identity == nil {
             ReadingRow()
         } else {
             row("성능 최대치", device.health.map { Formatting.health($0) } ?? String(localized: "확인할 수 없음"))

@@ -9,18 +9,16 @@ import Observation
 @MainActor @Observable public final class USBMonitor {
     /// In the order in which they were plugged in.
     public private(set) var devices: [ConnectedDevice] = []
+    /// What each device said about itself last, by UDID, also after it was unplugged. Tells which
+    /// device it is while it is locked. Only in memory, because of the UDIDs and names.
+    public private(set) var identities: [String: DeviceIdentity] = [:]
     /// Goes up whenever something was stored: the sign to query the history again.
     public private(set) var historyRevision = 0
     /// Saving what a connected device said failed three times in a row.
     public var isSavingFailing: Bool { devices.contains { $0.savingFailures.areLasting } }
     /// Whether the window or the menu bar popup is visible.
     public var isVisible = false {
-        didSet {
-            guard isVisible && !oldValue else { return }
-            // A failed read still has to wait for its time.
-            for connection in connections.values where !connection.hasFailed { connection.schedule = Schedule() }
-            pause.end()
-        }
+        didSet { if isVisible && !oldValue { pause.end() } }
     }
 
     private let source: any USBDeviceSource
@@ -36,17 +34,20 @@ import Observation
     private(set) var hasChanged = false
 
     private final class Connection {
+        /// `denied`: the user does not trust this Mac. Only they may have the device ask again.
+        enum Outcome { case answers, failed, denied }
+
         let attachment: USBAttachment
         let session: any USBSession
+        /// For when nothing is visible.
         var schedule = Schedule()
+        /// Of the last read. But a denial stays if a later read fails.
+        var outcome = Outcome.answers
         /// Takes the result of a read, and ends at the time limit at the latest.
         var measuring: Task<Void, Never>?
         /// Whether a read of the session has not ended yet. It can outlast `measuring`.
         var isReading = false
-        /// Whether the last read failed.
-        var hasFailed = false
-        /// The user does not trust this Mac. Only they may have the device ask again.
-        var isDenied = false
+        var isBusy: Bool { measuring != nil || isReading }
         var serial: String?
         var batterySerial: String?
         /// The last value the OS reported for the battery since the device was plugged in.
@@ -55,6 +56,16 @@ import Observation
         init(_ attachment: USBAttachment, session: any USBSession) {
             self.attachment = attachment
             self.session = session
+        }
+
+        /// A failed read has to wait for its time even if somebody is looking.
+        func isDue(at now: Date, isVisible: Bool) -> Bool {
+            guard !isBusy else { return false }
+            return switch outcome {
+            case .answers: schedule.isDue(at: now, atMost: isVisible ? 5 : .infinity)
+            case .failed: schedule.isDue(at: now)
+            case .denied: false
+            }
         }
     }
 
@@ -78,7 +89,7 @@ import Observation
     /// Reads a device also if it is not due. Calls made during a read share its result.
     public func measureNow(udid: String, now: Date) async {
         guard let connection = connections[udid] else { return }
-        if !isBusy(udid: udid) { measure(connection, now: now) }
+        if !connection.isBusy { measure(connection, now: now) }
         await connection.measuring?.value
     }
 
@@ -87,7 +98,7 @@ import Observation
         historyRevision += 1
         // What is running may have saved its values before the deletion.
         await connections[udid]?.measuring?.value
-        guard let connection = connections[udid], !connection.isDenied else { return }
+        guard let connection = connections[udid], connection.outcome != .denied else { return }
         // If a read is still going on after its time limit, the first tick after its end measures.
         connection.schedule = Schedule()
         await measureNow(udid: udid, now: now)
@@ -114,14 +125,12 @@ import Observation
     private func start(now: Date) async -> [Task<Void, Never>] {
         await updateList()
         return connections.values
-            .filter { !isBusy(udid: $0.attachment.udid) && !$0.isDenied && $0.schedule.isDue(at: now) }
+            .filter { $0.isDue(at: now, isVisible: isVisible) }
             .map { measure($0, now: now) }
     }
 
-    func isBusy(udid: String) -> Bool {
-        guard let connection = connections[udid] else { return false }
-        return connection.measuring != nil || connection.isReading
-    }
+    /// For the tests.
+    func isBusy(udid: String) -> Bool { connections[udid]?.isBusy ?? false }
 
     // MARK: - Devices
 
@@ -181,27 +190,25 @@ import Observation
     }
 
     private func take(_ result: USBReadResult?, from connection: Connection, now: Date) async {
-        connection.hasFailed = false
         switch result {
         case .ok(let identity, let reading) where connection.serial == nil || connection.serial == identity.serial:
             connection.serial = identity.serial
-            connection.isDenied = false
-            let isSaved = await show(identity, reading, of: connection, now: now)
-            if isSaved || isVisible {
-                connection.schedule.succeeded(at: now, next: isVisible ? 5 : 3_600)
+            connection.outcome = .answers
+            if await show(identity, reading, of: connection, now: now) {
+                connection.schedule.succeeded(at: now, next: 3_600)
             } else {
                 connection.schedule.failed(at: now)
             }
         case .needsTrust:
-            connection.isDenied = false
-            connection.schedule.succeeded(at: now, next: isVisible ? 5 : 60)
+            connection.outcome = .answers
+            connection.schedule.succeeded(at: now, next: 60)
             update(connection) { $0.state = .needsTrust }
         case .deniedTrust:
-            connection.isDenied = true
+            connection.outcome = .denied
             update(connection) { $0.state = .deniedTrust }
         case .ok, .failed, nil:
             // The serial number may not change: a device could write into the histories of others.
-            connection.hasFailed = true
+            if connection.outcome != .denied { connection.outcome = .failed }
             connection.schedule.failed(at: now)
             await updateList()      // it may just have been unplugged
             update(connection) { $0.state = .unresponsive }
@@ -213,12 +220,9 @@ import Observation
         _ identity: DeviceIdentity, _ reading: BatteryReading?, of connection: Connection, now: Date
     ) async -> Bool {
         var health = devices.first { $0.id == connection.attachment.udid }?.health
-        if let serial = reading?.batterySerial {
-            if let known = connection.batterySerial, known != serial {
-                connection.osHealth = nil
-                health = nil
-            }
-            connection.batterySerial = serial
+        if isChange(reading?.batterySerial, from: &connection.batterySerial) {
+            connection.osHealth = nil
+            health = nil
         }
         if let percent = reading?.osHealthPercent {
             connection.osHealth = HealthValue(percent: Double(percent), origin: .os, checkedAt: now)
@@ -228,16 +232,14 @@ import Observation
         } else if let store {
             health = await store.storedHealth(of: identity, batterySerial: connection.batterySerial, insteadOf: health)
         }
-        if health?.origin != .os {
-            health = reading?.estimatedHealthPercent.map { HealthValue(percent: $0, origin: .estimated, checkedAt: now) }
-        }
+        health = .reported(health, orEstimatedFrom: reading, at: now)
         guard isCurrent(connection) else { return true }
+        identities[connection.attachment.udid] = identity
         update(connection) {
             $0.state = .ready
             $0.identity = identity
             $0.battery = reading
             $0.health = reading == nil ? nil : health
-            $0.checkedAt = now
         }
 
         guard let store, let reading,

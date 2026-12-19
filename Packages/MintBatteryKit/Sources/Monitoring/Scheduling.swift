@@ -33,9 +33,10 @@ struct Schedule {
 
     /// Counts in both directions, so that a corrected clock cannot stop anything for long. Half
     /// a second less is enough: a slight correction must not put a sample off to the next tick.
-    func isDue(at now: Date) -> Bool {
+    /// `limit` shortens a longer interval.
+    func isDue(at now: Date, atMost limit: TimeInterval = .infinity) -> Bool {
         guard let last else { return true }
-        return abs(now.timeIntervalSince(last.time)) >= last.interval - 0.5
+        return abs(now.timeIntervalSince(last.time)) >= min(last.interval, limit) - 0.5
     }
 
     mutating func succeeded(at now: Date, next interval: TimeInterval) {

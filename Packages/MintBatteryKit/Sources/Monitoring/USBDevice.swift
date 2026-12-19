@@ -44,10 +44,9 @@ public struct ConnectedDevice: Identifiable, Equatable, Sendable {
     /// The UDID. Never store, log or show it.
     public let id: String
     public internal(set) var state = State.reading
-    /// This and the values below are from the last successful read, which was at `checkedAt`.
+    /// This and the values below are from the last successful read. Nil until there was one.
     public internal(set) var identity: DeviceIdentity?
     public internal(set) var battery: BatteryReading?
     public internal(set) var health: HealthValue?
-    public internal(set) var checkedAt: Date?
     var savingFailures = SavingFailures()
 }
