@@ -49,19 +49,26 @@ extension FakeReader: OSHealthReading where Value == Int {
     }
 }
 
-/// Holds up whoever passes it until the test opens it or the task is cancelled.
+/// Holds up whoever passes it until the test opens it or, unless told otherwise, the task is
+/// cancelled.
 final class Gate: Sendable {
     private let entries: AsyncStream<Void>
     private let entry: AsyncStream<Void>.Continuation
     private let inside = OSAllocatedUnfairLock<[AsyncStream<Void>.Continuation]>(initialState: [])
 
-    init() { (entries, entry) = AsyncStream.makeStream() }
+    private let opensOnCancellation: Bool
+
+    init(opensOnCancellation: Bool = true) {
+        (entries, entry) = AsyncStream.makeStream()
+        self.opensOnCancellation = opensOnCancellation
+    }
 
     func pass() async {
         let (opened, continuation) = AsyncStream<Void>.makeStream()
         inside.withLock { $0.append(continuation) }
         entry.yield()
-        for await _ in opened {}
+        // A new task does not inherit the cancellation.
+        if opensOnCancellation { for await _ in opened {} } else { await Task { for await _ in opened {} }.value }
     }
 
     /// Returns once somebody waits at the gate. Each arrival counts once.
@@ -83,6 +90,8 @@ final class FakeWait: Sendable {
     private let gate = Gate()
     private let durations = OSAllocatedUnfairLock<[Duration]>(initialState: [])
     private let cancellations = OSAllocatedUnfairLock(initialState: 0)
+
+    var count: Int { durations.withLock { $0.count } }
 
     /// How many waits were cancelled instead of ended by the test.
     var cancelled: Int { cancellations.withLock { $0 } }

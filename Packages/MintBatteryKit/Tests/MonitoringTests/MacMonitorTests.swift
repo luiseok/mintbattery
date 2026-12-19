@@ -211,7 +211,7 @@ struct MacMonitorTests {
         await monitor.tick(now: after(hour))
         #expect(monitor.health == osValue(92, at: start))
         #expect(try batteryRows().count == 1)
-        // Still known when the file can no longer be read.
+        // Stays when the file can no longer be read.
         try store.close()
         await monitor.tick(now: after(hour + 5))
         #expect(monitor.health == osValue(92, at: start))
@@ -268,7 +268,7 @@ struct MacMonitorTests {
         osHealth.value = nil
         let monitor = MacMonitor(
             identity: Self.identity, battery: battery, osHealth: osHealth, storage: storage, store: nil)
-        for i in 0..<4 { await monitor.tick(now: after(Double(i) * 60)) }
+        for minute in [0, 1, 3] { await monitor.tick(now: after(Double(minute) * 60)) }
         #expect(monitor.battery == battery.value)
         #expect(monitor.health == estimated(at: after(180)))
         #expect(monitor.storage == storage.value)
@@ -276,8 +276,8 @@ struct MacMonitorTests {
         #expect(monitor.historyRevision == 0)
         #expect(!monitor.isSavingFailing)
         osHealth.value = 92
-        await monitor.tick(now: after(240))
-        #expect(monitor.health == osValue(92, at: after(240)))
+        await monitor.tick(now: after(420))
+        #expect(monitor.health == osValue(92, at: after(420)))
     }
 
     @Test func macWithoutBattery() async throws {
@@ -301,6 +301,56 @@ struct MacMonitorTests {
         await monitor.tick(now: after(65))
         #expect(monitor.health == osValue(92, at: start))
         #expect(osHealth.reads == 1)
+    }
+
+    /// The stored value is shown while the OS is asked, which can take 10 seconds.
+    @Test func storedValueIsShownBeforeOSRead() async {
+        await monitor.tick(now: start)
+        osHealth.value = 91
+        let gate = Gate()
+        osHealth.gate = gate
+        let monitor = relaunched()
+        let tick = Task { await monitor.tick(now: after(hour)) }
+        await gate.arrival()
+        #expect(monitor.health == osValue(92, at: start))
+        gate.open()
+        await tick.value
+        #expect(monitor.health == osValue(91, at: after(hour)))
+    }
+
+    /// Minutes after `start` at which `reader` was read, ticking every minute.
+    private func minutesRead<T>(_ reader: FakeReader<T>, in minutes: ClosedRange<Int>) async -> [Int] {
+        var result: [Int] = []
+        for minute in minutes {
+            let before = reader.reads
+            await monitor.tick(now: after(Double(minute) * 60))
+            if reader.reads > before { result.append(minute) }
+        }
+        return result
+    }
+
+    @Test func osHealthRetriesBackOff() async throws {
+        osHealth.value = nil
+        #expect(await minutesRead(osHealth, in: 0...200) == [0, 1, 3, 7, 15, 31, 63, 123, 183])
+        // A change is still looked at once, and a success starts over.
+        battery.value = try Self.reading(cycles: 110)
+        osHealth.value = 92
+        #expect(await minutesRead(osHealth, in: 201...260) == [201])
+        osHealth.value = nil
+        #expect(await minutesRead(osHealth, in: 261...265) == [261, 262, 264])
+    }
+
+    @Test func storageRetriesBackOff() async throws {
+        storage.value = nil
+        #expect(await minutesRead(storage, in: 0...20) == [0, 1, 3, 7, 15])
+        // A reading that could not be saved counts the same.
+        storage.value = Self.ssd(used: 2)
+        try breakWrites("INSERT", on: "storage_measurements")
+        #expect(await minutesRead(storage, in: 21...130) == [31, 63, 123])
+        try repair("storage_measurements")
+        #expect(await minutesRead(storage, in: 131...243) == [183, 243])
+        storage.value = nil
+        #expect(await minutesRead(storage, in: 244...306) == [303, 304, 306])
     }
 
     // MARK: - Another battery
@@ -331,18 +381,35 @@ struct MacMonitorTests {
         #expect(monitor.health == estimated(at: after(hour)))
     }
 
-    /// Until the new battery is recorded, the store still answers with the old one's value.
     @Test func unsavedSwapDoesNotShowOldValue() async throws {
         await monitor.tick(now: start)
         battery.value = try Self.reading(serial: "TESTBATTERY02")
         osHealth.value = nil
         try breakWrites("INSERT", on: "battery_measurements")
         await monitor.tick(now: after(5))
-        #expect(try store.lastKnownOSHealth(of: Self.identity)?.percent == 92)
+        #expect(try store.lastKnownOSHealth(of: Self.identity, batterySerial: nil)?.percent == 92)
         #expect(monitor.health == estimated(at: after(5)))
         let monitor = relaunched()
         await monitor.tick(now: after(10))
         #expect(monitor.health == estimated(at: after(10)))
+    }
+
+    @Test func storedValueGoesWhenTheSerialTurnsOutToBeAnother() async throws {
+        await monitor.tick(now: start)
+        battery.value = try Self.reading(serial: nil)
+        osHealth.value = nil
+        let monitor = relaunched()
+        await monitor.tick(now: after(hour))
+        #expect(monitor.health == osValue(92, at: start))
+        battery.value = try Self.reading(serial: "TESTBATTERY02")
+        let gate = Gate()
+        osHealth.gate = gate
+        let tick = Task { await monitor.tick(now: after(hour + 60)) }
+        await gate.arrival()
+        #expect(monitor.health == nil)              // at once, not after the OS read
+        gate.open()
+        await tick.value
+        #expect(monitor.health == estimated(at: after(hour + 60)))
     }
 
     @Test func oldHealthIsNotShownWhileNewBatteryIsRead() async throws {
@@ -371,10 +438,27 @@ struct MacMonitorTests {
         await monitor.tick(now: after(64))
         await monitor.tick(now: after(65))
         #expect(osHealth.reads == 3 && storage.reads == 3)
-        #expect(try sampleTimes().filter { $0 > 0 } == [5, 65, 365 * day])
+        #expect(try sampleTimes() == [0, 5, 65, 365 * day])
+    }
+
+    @Test func slightlyCorrectedClockDoesNotSkipASample() async throws {
+        await monitor.tick(now: start)
+        await monitor.tick(now: after(59.25))
+        #expect(try sampleTimes() == [0])
+        await monitor.tick(now: after(59.5))
+        #expect(try sampleTimes() == [0, 59.5])
     }
 
     // MARK: - Saving
+
+    /// The sample updates the row of the device, so that the battery call has nothing to write.
+    @Test func hiddenTickCommitsOnce() async throws {
+        await monitor.tick(now: start)
+        let commits = CommitCounter()
+        store.database.add(transactionObserver: commits, extent: .databaseLifetime)
+        for minute in 1...5 { await monitor.tick(now: after(Double(minute) * 60)) }
+        #expect(commits.count == 5)
+    }
 
     @Test func threeFailuresRaiseFlag() async throws {
         try store.close()
@@ -387,17 +471,19 @@ struct MacMonitorTests {
         #expect(monitor.historyRevision == 0)
     }
 
-    @Test func savingFailuresMustBeInARow() {
+    @Test func savingFailuresMustBeInARowAndOfOneKind() {
         var failures = SavingFailures()
         for failed in [true, true, false, true, true] {
-            failures.add(failed: failed)
+            failures.add(.storage, failed: failed)
+            failures.add(.battery, failed: false)
+            failures.add(.sample, failed: !failed)
             #expect(!failures.areLasting)
         }
-        failures.add(failed: true)
+        failures.add(.storage, failed: true)
         #expect(failures.areLasting)
-        failures.add(failed: true)
+        failures.add(.battery, failed: false)
         #expect(failures.areLasting)
-        failures.add(failed: false)
+        failures.add(.storage, failed: false)
         #expect(!failures.areLasting)
     }
 
@@ -410,7 +496,7 @@ struct MacMonitorTests {
         await monitor.tick(now: after(60))
         #expect(!monitor.isSavingFailing)
         await monitor.tick(now: after(120))
-        #expect(monitor.isSavingFailing)            // although the samples were stored
+        #expect(monitor.isSavingFailing)            // although samples and the SSD were stored
         try repair("battery_measurements")
         await monitor.tick(now: after(125))
         #expect(!monitor.isSavingFailing)
@@ -426,44 +512,44 @@ struct MacMonitorTests {
         #expect(try sampleTimes() == [5])
     }
 
-    /// Between two attempts to save the SSD, a Mac without a battery has nothing to save.
-    @Test func ticksWithoutSavingDoNotCount() async throws {
-        battery.value = nil
+    /// Everything else is saved many times between two attempts to save the SSD.
+    @Test func failingStorageIsNotHiddenByOtherSaves() async throws {
+        monitor.isVisible = true
         try breakWrites("INSERT", on: "storage_measurements")
-        for (seconds, failing) in [(0, false), (5, false), (10, false), (60, false), (65, false), (120, true), (125, true)] {
-            await monitor.tick(now: after(TimeInterval(seconds)))
-            #expect(monitor.isSavingFailing == failing, "after \(seconds) s")
+        for seconds in stride(from: 0.0, through: 240, by: 5) {
+            await monitor.tick(now: after(seconds))
+            #expect(monitor.isSavingFailing == (seconds >= 180), "after \(seconds) s")
         }
-        #expect(storage.reads == 3)                 // an unsaved reading is tried again after a minute
+        #expect(storage.reads == 3)
         try repair("storage_measurements")
-        await monitor.tick(now: after(180))
+        await monitor.tick(now: after(420))
         #expect(!monitor.isSavingFailing)
         #expect(try storageRows().count == 1)
     }
 
     @Test func oldSamplesArePrunedDaily() async throws {
-        let reading = try Self.reading()
-        for age in [30 * day + 1, 30 * day - day + 1, 30 * day - day - 1] {
-            try store.recordSample(reading, of: Self.identity, at: after(-age))
+        for seconds in [-30 * day - 61, -30 * day - 59, -60] {
+            try store.recordSample(Self.reading(), of: Self.identity, at: after(seconds))
         }
-        battery.value = nil
         await monitor.tick(now: start)
-        #expect(try sampleTimes() == [-29 * day - 1, -29 * day + 1])
+        #expect(try sampleTimes() == [-30 * day - 59, -60, 0])
         await monitor.tick(now: after(day - 1))
-        #expect(try sampleTimes().count == 2)
+        #expect(try sampleTimes() == [-30 * day - 59, -60, 0, day - 1])
         await monitor.tick(now: after(day))
-        #expect(try sampleTimes() == [-29 * day + 1])
+        #expect(try sampleTimes() == [-60, 0, day - 1])
     }
 
     @Test func failedPruningIsTriedOnNextTick() async throws {
-        try store.recordSample(Self.reading(), of: Self.identity, at: after(-31 * day))
+        for seconds in [-31 * day, -60] {
+            try store.recordSample(Self.reading(), of: Self.identity, at: after(seconds))
+        }
         battery.value = nil
         try breakWrites("DELETE", on: "battery_samples")
         await monitor.tick(now: start)
-        #expect(try sampleTimes().count == 1)
+        #expect(try sampleTimes().count == 2)
         try repair("battery_samples")
         await monitor.tick(now: after(5))
-        #expect(try sampleTimes().isEmpty)
+        #expect(try sampleTimes() == [-60])
     }
 
     // MARK: - Measuring now
@@ -583,6 +669,58 @@ struct MacMonitorTests {
         #expect(battery.reads == 2)
     }
 
+    @Test func becomingVisibleDuringATickShortensTheNextWait() async {
+        let waits = FakeWait()
+        monitor.wait = waits.wait
+        let gate = Gate()
+        osHealth.gate = gate
+        let run = Task { await monitor.run() }
+        await gate.arrival()
+        monitor.isVisible = true
+        gate.open()
+        #expect(await waits.next() == .seconds(5))
+        #expect(battery.reads == 1)
+        run.cancel()
+        await run.value
+    }
+
+    @Test func runCanRestartWhileACancelledOneIsEnding() async {
+        let waits = FakeWait()
+        monitor.wait = waits.wait
+        let gate = Gate(opensOnCancellation: false)
+        osHealth.gate = gate
+        let old = Task { await monitor.run() }
+        await gate.arrival()
+        old.cancel()
+        let new = await started { await monitor.run() }
+        osHealth.gate = nil
+        gate.open()
+        await old.value
+        #expect(await waits.next() == .seconds(60))
+        #expect(battery.reads == 2)                 // the new run did not skip its first tick
+        #expect(monitor.health?.origin == .os)
+        #expect(waits.count == 1)                   // the old one did not wait again
+        monitor.isVisible = true
+        #expect(await waits.next() == .seconds(5))
+        new.cancel()
+        await new.value
+    }
+
+    @Test func overlappingRunsKeepTheWakeUp() async {
+        let waits = FakeWait()
+        monitor.wait = waits.wait
+        let first = Task { await monitor.run() }
+        _ = await waits.next()
+        let second = Task { await monitor.run() }
+        _ = await waits.next()
+        second.cancel()
+        await second.value
+        monitor.isVisible = true
+        #expect(await waits.next() == .seconds(5))
+        first.cancel()
+        await first.value
+    }
+
     @Test func cancelledOSReadIsNotAFailure() async throws {
         let gate = Gate()
         osHealth.gate = gate
@@ -591,7 +729,7 @@ struct MacMonitorTests {
         run.cancel()
         await run.value                             // the gate stays closed
         #expect(monitor.health == nil)
-        #expect(monitor.historyRevision == 0)
+        #expect(try batteryRows().isEmpty && storageRows().isEmpty)
         osHealth.gate = nil
         await monitor.tick(now: .now)               // within the minute a failed read would wait
         #expect(osHealth.reads == 2)
@@ -600,23 +738,39 @@ struct MacMonitorTests {
 
     // MARK: - Threads
 
-    @Test func nothingRunsOnTheMainThread() async {
-        let writes = WriteObserver()
-        store.database.add(transactionObserver: writes, extent: .databaseLifetime)
+    @Test func nothingRunsOnTheMainThread() async throws {
+        let statements = OSAllocatedUnfairLock<[(sql: String, onMainThread: Bool)]>(initialState: [])
+        try await store.database.write { db in
+            db.trace { event in
+                let statement = (event.description, pthread_main_np() != 0)
+                statements.withLock { $0.append(statement) }
+            }
+        }
+        osHealth.value = nil                        // makes the monitor ask the store
         await monitor.tick(now: start)
         await monitor.measureNow(now: after(60))
         #expect(!battery.usedMainThread && !osHealth.usedMainThread && !storage.usedMainThread)
-        #expect(writes.threads.withLock { $0.count } >= 4)
-        #expect(writes.threads.withLock { !$0.contains(true) })
+        let traced = statements.withLock { $0 }
+        for part in [
+            "INSERT INTO battery_measurements", "INSERT INTO storage_measurements", "INSERT INTO battery_samples",
+            "DELETE FROM battery_samples", "SELECT os_health_percent",
+        ] {
+            #expect(traced.contains { $0.sql.contains(part) }, "\(part)")
+        }
+        #expect(!traced.contains { $0.onMainThread })
     }
 }
 
-/// Notes for every commit whether it was made on the main thread.
-private final class WriteObserver: TransactionObserver, Sendable {
-    let threads = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+/// Counts the commits that changed something.
+private final class CommitCounter: TransactionObserver, Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: (changed: false, commits: 0))
+
+    var count: Int { state.withLock { $0.commits } }
 
     func observes(eventsOfKind eventKind: DatabaseEventKind) -> Bool { true }
-    func databaseDidChange(with event: DatabaseEvent) {}
-    func databaseDidCommit(_ db: Database) { threads.withLock { $0.append(pthread_main_np() != 0) } }
-    func databaseDidRollback(_ db: Database) {}
+    func databaseDidChange(with event: DatabaseEvent) { state.withLock { $0.changed = true } }
+    func databaseDidCommit(_ db: Database) {
+        state.withLock { if $0.changed { $0 = (false, $0.commits + 1) } }
+    }
+    func databaseDidRollback(_ db: Database) { state.withLock { $0.changed = false } }
 }

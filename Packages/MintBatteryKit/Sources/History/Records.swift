@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 import Measurement
 
-/// A device whose history is kept. Identified by its serial number.
+/// A device whose history is kept. Identified by its kind and serial number.
 public struct DeviceRecord: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let kind: DeviceKind

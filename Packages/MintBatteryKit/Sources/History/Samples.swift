@@ -51,11 +51,20 @@ extension HistoryStore {
         }
     }
 
-    /// Deletes the samples of every device taken before `date`. Nothing else is touched, and
-    /// the file is not written when there is nothing to delete.
-    public func pruneSamples(olderThan date: Date) throws {
+    /// Deletes the samples of every device that are older than `keeping` seconds. Nothing else
+    /// is touched, and the file is not written when there is nothing to delete.
+    ///
+    /// The age counts from the newest sample if that is before `now`, so that a clock jumping
+    /// ahead deletes nothing: call this before storing a sample with the new time. A clock that
+    /// stays wrong until the next pruning still deletes samples that are not old.
+    public func pruneSamples(keeping: TimeInterval, now: Date) throws {
         try database.write { db in
-            try db.execute(sql: "DELETE FROM battery_samples WHERE measured_at < ?", arguments: [date.unixMilliseconds])
+            try db.execute(
+                sql: """
+                    DELETE FROM battery_samples
+                    WHERE measured_at < min(?, (SELECT max(measured_at) FROM battery_samples)) - ?
+                    """,
+                arguments: [now.unixMilliseconds, Int64(keeping * 1_000)])
         }
     }
 }

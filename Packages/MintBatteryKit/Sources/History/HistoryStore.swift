@@ -262,10 +262,16 @@ public final class HistoryStore: Sendable {
     }
 
     /// The health the OS last reported for the battery now in the device, never an estimate,
-    /// and when that was recorded.
-    public func lastKnownOSHealth(of d: DeviceIdentity) throws -> (percent: Int, measuredAt: Date)? {
+    /// and when that was recorded. `batterySerial` is the serial number of that battery if it
+    /// is known: a new battery may not have been recorded yet.
+    public func lastKnownOSHealth(
+        of d: DeviceIdentity, batterySerial: String?
+    ) throws -> (percent: Int, measuredAt: Date)? {
         try database.read { db in
             guard let deviceID = try Self.deviceID(of: d, in: db) else { return nil }
+            if let serial = Self.serial(batterySerial),
+               let stored = try Self.lastKnownBattery(deviceID: deviceID, in: db)?.batterySerial,
+               stored != serial { return nil }
             return try Row.fetchOne(
                 db,
                 sql: """

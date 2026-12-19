@@ -120,18 +120,18 @@ struct SampleTests {
         try store.recordBattery(Sample.battery(), of: Sample.mac(), at: start)
         try store.recordStorage(Sample.storage(), of: Sample.mac(), at: start)
         for device in [Sample.mac(), other] {
-            for age in [31.0, 30, 29] {
+            for age in [31.0, 30, 29, 0] {
                 try store.recordSample(reading(voltage: Int(age)), of: device, at: now.addingTimeInterval(-age * day))
             }
         }
         try store.recordSample(reading(voltage: 1), of: Sample.mac(), at: now.addingTimeInterval(-30 * day - 0.001))
         let before = try ["devices", "battery_measurements", "storage_measurements"].map { try rowCount(store, $0) }
 
-        try store.pruneSamples(olderThan: now.addingTimeInterval(-30 * day))
+        try store.pruneSamples(keeping: 30 * day, now: now)
 
         // The sample exactly 30 days old stays.
         for device in try store.devices() {
-            #expect(try store.samples(deviceID: device.id, from: start, through: .distantFuture).map(\.voltageMV) == [30, 29])
+            #expect(try store.samples(deviceID: device.id, from: start, through: after(39 * day)).map(\.voltageMV) == [30, 29])
         }
         let after = try ["devices", "battery_measurements", "storage_measurements"].map { try rowCount(store, $0) }
         #expect(after == before)
@@ -144,13 +144,31 @@ struct SampleTests {
         let files = try folder.contents()
         let dates = try folder.modificationDates()
 
-        try store.pruneSamples(olderThan: start)
-        try store.pruneSamples(olderThan: start.addingTimeInterval(-day))
+        try store.pruneSamples(keeping: 0, now: start)
+        try store.pruneSamples(keeping: day, now: after(365 * day))
 
         #expect(try folder.contents() == files)
         #expect(try folder.modificationDates() == dates)
-        try store.pruneSamples(olderThan: start.addingTimeInterval(1))
-        #expect(try rowCount(store, "battery_samples") == 0)
+        try store.recordSample(reading(), of: Sample.mac(), at: after(1))
+        try store.pruneSamples(keeping: 0, now: after(1))
+        #expect(try rowCount(store, "battery_samples") == 1)
+    }
+
+    @Test func pruningCountsFromTheNewestSample() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        let phone = DeviceIdentity(kind: .iphone, serial: "TESTDEVICE02", hardwareModel: "iPhone16,1", osVersion: "27.0")
+        try store.recordSample(reading(), of: phone, at: start)
+        try store.recordSample(reading(), of: Sample.mac(), at: after(day))
+        // The clock jumps ahead: everything stored is from before.
+        try store.pruneSamples(keeping: 30 * day, now: after(365 * day))
+        #expect(try rowCount(store, "battery_samples") == 2)
+        // A sample from the wrong time does not count once the clock is right again.
+        try store.recordSample(reading(), of: Sample.mac(), at: after(365 * day))
+        try store.pruneSamples(keeping: 30 * day, now: after(2 * day))
+        #expect(try rowCount(store, "battery_samples") == 3)
+        // After a real absence the old samples go, whichever device they belong to.
+        try store.pruneSamples(keeping: 30 * day, now: after(365 * day))
+        #expect(try rowCount(store, "battery_samples") == 1)
     }
 
     @Test func samplesGoWithTheirDevice() throws {
@@ -167,6 +185,6 @@ struct SampleTests {
         try store.close()
         #expect(throws: (any Error).self) { try store.recordSample(reading(), of: Sample.mac(), at: start) }
         #expect(throws: (any Error).self) { try store.samples(deviceID: id, from: start, through: .distantFuture) }
-        #expect(throws: (any Error).self) { try store.pruneSamples(olderThan: start) }
+        #expect(throws: (any Error).self) { try store.pruneSamples(keeping: day, now: start) }
     }
 }
