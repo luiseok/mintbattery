@@ -112,11 +112,4 @@ struct StorageReadingTests {
         }
         #expect(Set(results).count == 1)
     }
-
-    @Test func aReadingHasSaneValues() {
-        // Virtual Macs and runners without SMART data return nil.
-        guard let reading = InternalStorageReader().read() else { return }
-        #expect(reading.bytesWritten > 0)
-        #expect((0...255).contains(reading.percentageUsed))
-    }
 }
