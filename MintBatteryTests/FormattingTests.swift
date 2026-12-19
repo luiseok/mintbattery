@@ -82,4 +82,39 @@ struct FormattingTests {
         #expect(name("Mac mini") == "Mac mini")
         #expect(name(nil) == "Mac15,6")
     }
+
+    @Test func electricity() {
+        #expect(Formatting.voltage(12_346, locale: korean) == "12.35 V")
+        #expect(Formatting.voltage(12_000, locale: german) == "12,00 V")
+        #expect(Formatting.current(-1_234, locale: korean) == "-1,234 mA")
+        #expect(Formatting.current(0, locale: korean) == "0 mA")
+    }
+
+    @Test func chartTexts() {
+        #expect(ChartMetric.health.text(92, locale: korean) == "92%")
+        #expect(ChartMetric.health.text(93.71, isEstimated: true, locale: korean) == "94% (추정)")
+        #expect(ChartMetric.cycles.text(109, locale: korean) == "109회")
+        #expect(ChartMetric.bytesWritten.text(45_700_000_000_000, locale: korean) == "45.7TB")
+        #expect(ChartMetric.voltage.text(12_340, locale: korean) == "12.34 V")
+        #expect(ChartMetric.current.text(-500, locale: korean) == "-500 mA")
+        #expect(ChartMetric.charge.text(85, locale: korean) == "85%")
+        #expect(Formatting.summary(latest: "92%", lowest: "91%", highest: "95%", locale: korean)
+            == "최근 92%, 최소 91%, 최대 95%")
+    }
+
+    /// A record keeps its date, even when it is from today.
+    @Test func chartTimes() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Seoul"))
+        let date = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 16, minute: 20)))
+        func axis(_ span: TimeInterval) -> String {
+            Formatting.axisTime(date, span: span, calendar: calendar, locale: korean)
+        }
+        #expect(Formatting.recordedAt(date, calendar: calendar, locale: korean) == "2026. 3. 9. 오후 4:20")
+        #expect(axis(3_600) == "오후 4:20")
+        #expect(axis(86_400) == "오후 4시")
+        #expect(axis(2 * 86_400) == "3월 9일 오후 4시")
+        #expect(axis(30 * 86_400) == "3월 9일")
+        #expect(axis(800 * 86_400) == "2026. 3.")
+    }
 }

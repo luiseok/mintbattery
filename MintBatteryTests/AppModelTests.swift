@@ -8,6 +8,8 @@ import Testing
 private struct NoBattery: MacBatteryReading { func read() -> MacBatteryResult { .noBattery } }
 private struct NoHealth: OSHealthReading { func readHealth() async -> OSHealthValues { OSHealthValues() } }
 
+private struct NoStorage: StorageReadingSource { func read() -> StorageReading? { nil } }
+
 /// Holds up the SSD reading until the test ends it.
 private struct HeldStorage: StorageReadingSource {
     let reads = OSAllocatedUnfairLock(initialState: 0)
@@ -58,6 +60,32 @@ private struct HeldStorage: StorageReadingSource {
         model.isWindowVisible = false
         #expect(!model.mac.isVisible)
     }
+
+    @Test func analysisNeedsABattery() async {
+        let model = AppModel(battery: NoBattery(), osHealth: NoHealth(), storage: NoStorage()) {
+            try .inMemory(appVersion: "1.0.0")
+        }
+        // Not known yet, which is no reason to hide anything.
+        #expect(model.tabs == [.status, .history, .analysis])
+        model.tab = .analysis
+        #expect(model.tab == .analysis)
+
+        await model.measureNow()
+        #expect(model.mac.hasBattery == false)
+        #expect(model.tabs == [.status, .history])
+        #expect(model.tab == .status)
+        model.tab = .history
+        #expect(model.tab == .history)
+    }
+
+    #if DEBUG
+    @Test func historyFileCanBeMoved() {
+        let usual = AppModel.historyFile([:])
+        #expect(usual.path.hasSuffix("/com.mintreborn.battery/History.sqlite"))
+        #expect(AppModel.historyFile(["MB_DB_PATH": ""]) == usual)
+        #expect(AppModel.historyFile(["MB_DB_PATH": "/example/test.sqlite"]).path == "/example/test.sqlite")
+    }
+    #endif
 
     @Test func storeErrorsAreTold() {
         func state(_ error: any Error) -> AppModel.StoreState { AppModel { throw error }.storeState }

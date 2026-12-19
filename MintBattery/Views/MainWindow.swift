@@ -15,20 +15,65 @@ struct MainWindow: View {
         } detail: {
             VStack(spacing: 0) {
                 notice
-                StatusView(model: model)
+                detail
             }
             .navigationTitle(Formatting.deviceName(model.mac.identity))
+            .toolbar {
+                ToolbarItem {
+                    Picker("보기", selection: $model.tab) {
+                        ForEach(model.tabs, id: \.self) { Text($0.title) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
         }
         .frame(minWidth: 520, minHeight: 360)
         .background(WindowVisibility { model.isWindowVisible = $0 })
         .onDisappear { model.isWindowVisible = false }
     }
 
+    /// The history and the analysis need the store. Without it they say the same as the notice.
+    @ViewBuilder private var detail: some View {
+        if model.tab == .status {
+            StatusView(model: model)
+        } else if let store = model.store {
+            if model.tab == .history {
+                HistoryView(mac: model.mac, store: store)
+            } else {
+                AnalysisView(mac: model.mac, store: store)
+            }
+        } else if let text = model.storeState.notice {
+            UnavailableText(text: text)
+        }
+    }
+
     @ViewBuilder private var notice: some View {
-        if model.storeState == .newerVersion {
-            NoticeBar(text: "더 새로운 버전에서 만든 기록입니다. 앱을 업데이트하십시오.")
-        } else if model.storeState == .unavailable || model.mac.isSavingFailing {
-            NoticeBar(text: "기록을 저장할 수 없습니다. 측정은 계속됩니다.")
+        if let text = model.storeState.notice {
+            if model.tab == .status { NoticeBar(text: text) }
+        } else if model.mac.isSavingFailing {
+            NoticeBar(text: Self.cannotSave)
+        }
+    }
+
+    fileprivate static let cannotSave: LocalizedStringKey = "기록을 저장할 수 없습니다. 측정은 계속됩니다."
+}
+
+extension AppModel.StoreState {
+    @MainActor fileprivate var notice: LocalizedStringKey? {
+        switch self {
+        case .ready: nil
+        case .newerVersion: "더 새로운 버전에서 만든 기록입니다. 앱을 업데이트하십시오."
+        case .unavailable: MainWindow.cannotSave
+        }
+    }
+}
+
+extension DetailTab {
+    fileprivate var title: LocalizedStringKey {
+        switch self {
+        case .status: "상태"
+        case .history: "기록"
+        case .analysis: "분석"
         }
     }
 }

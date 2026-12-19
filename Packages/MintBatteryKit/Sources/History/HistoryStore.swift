@@ -244,6 +244,11 @@ public final class HistoryStore: Sendable {
         }
     }
 
+    /// The stored device with the kind and serial number of `d`, or nil if nothing was recorded for it.
+    public func deviceID(of d: DeviceIdentity) throws -> UUID? {
+        try database.read { try Self.deviceID(of: d, in: $0) }.flatMap(UUID.init(uuidString:))
+    }
+
     /// Oldest first.
     public func batteryHistory(deviceID: UUID) throws -> [BatteryMeasurement] {
         try database.read { db in

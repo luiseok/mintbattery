@@ -16,10 +16,18 @@ enum DetailTab: Hashable { case status, history, analysis }
     let store: HistoryStore?
     let storeState: StoreState
     var selection: SidebarItem? = .thisMac
+    private var chosenTab = DetailTab.status
     /// Whether any part of the main window can be seen.
     var isWindowVisible = false { didSet { mac.isVisible = isWindowVisible } }
     /// Whether the user asked for a measurement that has not finished.
     private(set) var isMeasuring = false
+
+    /// Samples of the battery are all that the analysis shows.
+    var tabs: [DetailTab] { mac.hasBattery == false ? [.status, .history] : [.status, .history, .analysis] }
+    var tab: DetailTab {
+        get { tabs.contains(chosenTab) ? chosenTab : .status }
+        set { chosenTab = newValue }
+    }
 
     /// Without a usable store the app still measures, but records nothing.
     init(
@@ -52,11 +60,18 @@ enum DetailTab: Hashable { case status, history, analysis }
             exit(0)
         }
         let model = AppModel {
-            let file = URL.applicationSupportDirectory.appending(path: "com.mintreborn.battery/History.sqlite")
-            return try HistoryStore(url: file, appVersion: version)
+            try HistoryStore(url: historyFile(), appVersion: version)
         }
         Task { await model.mac.run() }
         return model
+    }
+
+    /// Debug builds can use another file, `MB_DB_PATH`. Its folder is made private to the user.
+    static func historyFile(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        #if DEBUG
+        if let path = environment["MB_DB_PATH"], !path.isEmpty { return URL(filePath: path) }
+        #endif
+        return URL.applicationSupportDirectory.appending(path: "com.mintreborn.battery/History.sqlite")
     }
 
     static func isTestOrPreview(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {

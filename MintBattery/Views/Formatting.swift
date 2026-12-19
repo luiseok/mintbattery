@@ -8,7 +8,7 @@ enum Formatting {
     static func bytes(_ count: Int64, locale: Locale = .current) -> String {
         let count = Double(count)
         // From 999.5, rounding to a whole number would give "1,000GB".
-        if count >= 999.5e9 { return number(count / 1e12, maximumFractionDigits: 1, locale) + "TB" }
+        if count >= 999.5e9 { return number(count / 1e12, fractionDigits: 0...1, locale) + "TB" }
         if count >= 999.5e6 { return number(count / 1e9, locale) + "GB" }
         return number(count / 1e6, locale) + "MB"
     }
@@ -19,11 +19,12 @@ enum Formatting {
     }
 
     static func health(_ health: HealthValue, locale: Locale = .current) -> String {
-        let percent = percent(health.percent, locale: locale)
-        return switch health.origin {
-        case .os: percent
-        case .estimated: String(localized: "\(percent) (추정)", locale: locale)
-        }
+        self.health(health.percent, isEstimated: health.origin == .estimated, locale: locale)
+    }
+
+    static func health(_ percent: Double, isEstimated: Bool, locale: Locale = .current) -> String {
+        let percent = self.percent(percent, locale: locale)
+        return isEstimated ? String(localized: "\(percent) (추정)", locale: locale) : percent
     }
 
     static func percent(_ value: Double, locale: Locale = .current) -> String {
@@ -42,6 +43,18 @@ enum Formatting {
         let full = number(Double(full), locale)
         guard let design else { return "\(full) mAh" }
         return "\(full) / \(number(Double(design), locale)) mAh"
+    }
+
+    static func voltage(_ millivolts: Double, locale: Locale = .current) -> String {
+        number(millivolts / 1_000, fractionDigits: 2...2, locale) + " V"
+    }
+
+    static func current(_ milliamperes: Double, locale: Locale = .current) -> String {
+        number(milliamperes, locale) + " mA"
+    }
+
+    static func summary(latest: String, lowest: String, highest: String, locale: Locale = .current) -> String {
+        String(localized: "최근 \(latest), 최소 \(lowest), 최대 \(highest)", locale: locale)
     }
 
     static func power(_ state: PowerState) -> String {
@@ -69,6 +82,27 @@ enum Formatting {
             locale: locale, calendar: calendar, timeZone: calendar.timeZone))
     }
 
+    /// Always with the date: what a record says must not depend on the day it is looked at.
+    static func recordedAt(_ date: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        date.formatted(Date.FormatStyle(
+            date: .numeric, time: .shortened, locale: locale, calendar: calendar, timeZone: calendar.timeZone))
+    }
+
+    /// A label of a time axis that covers `span` seconds: as short as the span allows.
+    static func axisTime(
+        _ date: Date, span: TimeInterval, calendar: Calendar = .current, locale: Locale = .current
+    ) -> String {
+        let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+        let format = switch span / 3_600 {
+        case ...6: style.hour().minute()
+        case ...24: style.hour()
+        case ...96: style.month(.abbreviated).day().hour()
+        case ...8_784: style.month(.abbreviated).day()
+        default: style.year().month(.defaultDigits)
+        }
+        return date.formatted(format)
+    }
+
     /// Only the last four characters; nothing of a serial number that is no longer than that.
     static func maskedSerial(_ serial: String) -> String {
         let visible = serial.count > 4 ? serial.suffix(4) : ""
@@ -81,7 +115,9 @@ enum Formatting {
         return name.range(of: " (").map { String(name[..<$0.lowerBound]) } ?? name
     }
 
-    private static func number(_ value: Double, maximumFractionDigits: Int = 0, _ locale: Locale) -> String {
-        value.formatted(.number.precision(.fractionLength(0...maximumFractionDigits)).locale(locale))
+    private static func number(
+        _ value: Double, fractionDigits: ClosedRange<Int> = 0...0, _ locale: Locale
+    ) -> String {
+        value.formatted(.number.precision(.fractionLength(fractionDigits)).locale(locale))
     }
 }

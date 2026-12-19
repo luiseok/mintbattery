@@ -119,6 +119,19 @@ struct HistoryStoreTests {
         #expect(bytes.range(of: Data("TESTMARKETINGNAME".utf8)) == nil)
     }
 
+    @Test func deviceIsFoundByKindAndSerial() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        #expect(try store.deviceID(of: Sample.mac()) == nil)
+        try store.recordStorage(Sample.storage(), of: Sample.mac(), at: start)
+        let id = try #require(try store.devices().first).id
+        #expect(try store.deviceID(of: Sample.mac()) == id)
+        #expect(try store.deviceID(of: Sample.mac(serial: " TESTDEVICE01\n")) == id)   // as it is stored
+        #expect(try store.deviceID(of: Sample.mac(serial: "TESTDEVICE02")) == nil)
+        #expect(try store.deviceID(of: Sample.mac(serial: nil)) == nil)
+        let phone = DeviceIdentity(kind: .iphone, serial: "TESTDEVICE01", hardwareModel: "iPhone16,1", osVersion: "27.0")
+        #expect(try store.deviceID(of: phone) == nil)
+    }
+
     // MARK: - When to record
 
     @Test func comparesAgainstLastKnownNotLastRow() throws {
