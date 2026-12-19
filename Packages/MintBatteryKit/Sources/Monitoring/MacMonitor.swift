@@ -40,6 +40,7 @@ public struct HealthValue: Equatable, Sendable {
     private let osHealthReader: any OSHealthReading
     private let storageReader: any StorageReadingSource
     private let store: HistoryStore?
+    private let app: AppVersion
 
     private var ticking: Task<Void, Never>?
     private var measuringNow: Task<Void, Never>?
@@ -51,8 +52,8 @@ public struct HealthValue: Equatable, Sendable {
     /// The last value the OS reported for the current battery since the app started.
     private var osHealth: HealthValue?
     private var osCondition: BatteryCondition?
-    /// What the latest attempt gave, which is all that a recorded reading may carry.
-    private var attemptedCondition: BatteryCondition?
+    /// What the latest attempt gave, which is all that a measurement may carry, and its time.
+    private var lastAttempt: (values: OSHealthValues, at: Date)?
     private var cycleCount: Int?
     private var batterySerial: String?
     private var savingFailures = SavingFailures()
@@ -64,13 +65,14 @@ public struct HealthValue: Equatable, Sendable {
 
     public init(
         identity: DeviceIdentity, battery: any MacBatteryReading, osHealth: any OSHealthReading,
-        storage: any StorageReadingSource, store: HistoryStore?
+        storage: any StorageReadingSource, store: HistoryStore?, app: AppVersion
     ) {
         self.identity = identity
         batteryReader = battery
         osHealthReader = osHealth
         storageReader = storage
         self.store = store
+        self.app = app
     }
 
     // MARK: - When to measure
@@ -186,7 +188,7 @@ public struct HealthValue: Equatable, Sendable {
             if everything || osHealthSchedule.isDue(at: now) {
                 let values = await osHealthReader.readHealth()
                 if values.percent == nil, Task.isCancelled { return }   // Unknown rather than unreadable: stays due.
-                attemptedCondition = values.condition
+                lastAttempt = (values, now)
                 if let read = values.condition { osCondition = read }
                 // Without a percentage the read counts as failed, even with a condition.
                 if let percent = values.percent {
@@ -203,9 +205,10 @@ public struct HealthValue: Equatable, Sendable {
                 }
             }
 
-            reading.osHealthPercent = osHealthSchedule.hasFailed ? nil : osHealth.map { Int($0.percent) }
-            reading.osCondition = attemptedCondition
-            _ = await save(.battery) { [identity, reading] in try $0.recordBattery(reading, of: identity, at: now) }
+            if let lastAttempt { reading.add(lastAttempt.values, readAt: lastAttempt.at) }
+            if let measurement = BatteryMeasurement(reading, of: identity, at: now, app: app) {
+                _ = await save(.battery) { try $0.recordBattery(measurement) }
+            }
         }
 
         if everything || storageSchedule.isDue(at: now) {
@@ -242,7 +245,7 @@ public struct HealthValue: Equatable, Sendable {
             osHealth = nil
             health = nil
             osCondition = nil
-            attemptedCondition = nil
+            lastAttempt = nil
             osHealthSchedule = Schedule()
         }
         if Self.isChange(reading.cycleCount, from: &cycleCount) { osHealthSchedule = Schedule() }
@@ -262,8 +265,6 @@ public struct HealthValue: Equatable, Sendable {
 private struct Schedule {
     private var last: (time: Date, interval: TimeInterval)?
     private var failures = 0
-
-    var hasFailed: Bool { failures > 0 }
 
     /// Counts in both directions, so that a corrected clock cannot stop anything for long. Half
     /// a second less is enough: a slight correction must not put a sample off to the next tick.

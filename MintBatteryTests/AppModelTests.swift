@@ -47,6 +47,11 @@ private struct HeldStorage: StorageReadingSource {
         #expect(Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String == "MintBattery")
     }
 
+    /// Every record names the app that made it.
+    @Test func theAppKnowsItsVersion() {
+        #expect(AppVersion.running.version.contains(".") && Int(AppVersion.running.build) != nil)
+    }
+
     /// Of two copies exactly one must quit, whatever is known about them.
     @Test func onlyTheLaterCopyQuits() {
         func copy(_ seconds: TimeInterval?, _ processID: pid_t) -> OnlyCopy.Copy {

@@ -11,6 +11,14 @@ private func after(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(s
 
 private let mac = DeviceIdentity(kind: .mac, serial: "TESTDEVICE01", hardwareModel: "Mac15,6", osVersion: "27.3.0")
 
+extension HistoryStore {
+    /// Records what a reader makes of the reading.
+    @discardableResult
+    func recordBattery(_ reading: BatteryReading, of device: DeviceIdentity, at date: Date) throws -> Bool {
+        try recordBattery(#require(BatteryMeasurement(reading, of: device, at: date, app: .running)))
+    }
+}
+
 extension ChartState {
     fileprivate var points: [Point] { if case .chart(let points) = self { points } else { [] } }
 }
@@ -57,7 +65,7 @@ struct HistoryContentTests {
     private struct Battery {
         var day: Double
         var os: Int?
-        var estimate: Double?
+        var estimate: Int?
         var cycles: Int?
         var serial: String?
     }
@@ -69,12 +77,13 @@ struct HistoryContentTests {
     ) -> HistoryContent {
         HistoryContent(
             battery: battery.enumerated().map { number, row in
-                BatteryMeasurement(
-                    id: UUID(), seq: Int64(number), deviceID: UUID(), measuredAt: date(row.day),
-                    cycleCount: row.cycles, osHealthPercent: row.os, osCondition: nil,
-                    estimatedHealthPercent: row.estimate, fullChargeCapacityMAh: nil, nominalCapacityMAh: nil,
-                    designCapacityMAh: nil, batterySerial: row.serial, source: .macLocal,
-                    osVersion: "27.3.0", appVersion: "1.0.0")
+                var reading = BatteryReading(macProperties: ["CycleCount": 1])!
+                reading.cycleCount = row.cycles
+                reading.osHealthPercent = row.os
+                reading.batterySerial = row.serial
+                (reading.fullChargeCapacityMAh, reading.designCapacityMAh) = (row.estimate, 100)
+                let measurement = BatteryMeasurement(reading, of: mac, at: date(row.day), app: .running)!
+                return BatteryRecord(seq: Int64(number), deviceID: UUID(), measurement: measurement)
             },
             storage: ssd.enumerated().map { number, row in
                 StorageMeasurement(
@@ -113,7 +122,7 @@ struct HistoryContentTests {
     @Test func tablesKeepEveryRowNewestFirst() {
         let content = content(
             [0, 400, 2, -9_000, 10].map { Battery(day: $0) }, ssd: [(0, 5), (400, 6), (2, 7)], now: 31)
-        #expect(content.battery.map(\.record.measuredAt) == [10, -9_000, 2, 400, 0].map(date))
+        #expect(content.battery.map(\.record.measurement.measuredAt) == [10, -9_000, 2, 400, 0].map(date))
         #expect(content.storage.map(\.measuredAt) == [2, 400, 0].map(date))
     }
 
@@ -272,7 +281,7 @@ struct HistoryContentTests {
         var other = mac
         other.serial = "TESTDEVICE02"
         try store.recordBattery(reading, of: other, at: start)
-        #expect(try HistoryContent.read(store, mac, now: after(60)).battery.map(\.record.cycleCount) == [110, 109])
+        #expect(try HistoryContent.read(store, mac, now: after(60)).battery.map(\.record.measurement.cycleCount) == [110, 109])
     }
 
     @Test func unreadableHistoryIsAnError() throws {

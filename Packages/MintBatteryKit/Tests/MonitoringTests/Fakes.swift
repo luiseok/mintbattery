@@ -1,5 +1,5 @@
 import Foundation
-import Measurement
+@testable import Measurement
 import os
 
 /// A reader that returns what the test sets, counts its calls and notices the main thread.
@@ -66,7 +66,8 @@ extension FakeReader: OSHealthReading where Value == Int {
         let percent = read()
         let condition = self.condition
         await gate?.pass()
-        return Task.isCancelled ? OSHealthValues() : OSHealthValues(percent: percent, condition: condition)
+        guard !Task.isCancelled else { return OSHealthValues() }
+        return OSHealthValues(percent: percent, condition: condition, raw: .text("read \(reads)"))
     }
 }
 

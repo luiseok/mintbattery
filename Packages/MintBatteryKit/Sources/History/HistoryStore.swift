@@ -14,7 +14,7 @@ public enum HistoryError: Error, Equatable {
 /// written, so keep them off the main thread.
 public final class HistoryStore: Sendable {
     let database: DatabaseQueue
-    private let appVersion: String
+    private let appVersion: String      // of SSD records; a battery measurement has its own
 
     /// Opens or creates the file. A file that cannot be used is left as it is.
     /// The folder holding it must belong to the app alone: it is made private to the user.
@@ -47,41 +47,41 @@ public final class HistoryStore: Sendable {
 
     // MARK: - Recording
 
-    /// Returns whether the reading was recorded. A device without a serial number is never
-    /// stored, because its history could be mixed up with another device's.
+    /// Stores the measurement unchanged if it is due, see `RecordPolicy`, and returns whether it was.
     @discardableResult
-    public func recordBattery(_ r: BatteryReading, of d: DeviceIdentity, at: Date) throws -> Bool {
-        let now = Self.storedPrecision(at)
-        var reading = r
-        reading.batterySerial = Self.serial(r.batterySerial)
+    public func recordBattery(_ measurement: BatteryMeasurement) throws -> Bool {
+        let m = measurement
+        let device = DeviceIdentity(
+            kind: m.deviceKind, serial: m.deviceSerial, hardwareModel: m.hardwareModel ?? "", osVersion: m.osVersion)
         return try database.write { db in
-            guard let deviceID = try Self.saveDevice(d, at: now, in: db) else { return false }
+            guard let deviceID = try Self.saveDevice(device, at: m.measuredAt, in: db) else { return false }
             let last = try Self.lastKnownBattery(deviceID: deviceID, in: db)
-            guard RecordPolicy.shouldRecord(reading, last: last, at: now) else { return false }
+            guard RecordPolicy.shouldRecord(m, last: last) else { return false }
             try db.execute(
                 sql: """
                     INSERT INTO battery_measurements (
-                        id, device_id, measured_at, cycle_count, os_health_percent, os_condition,
-                        estimated_health_percent, full_charge_capacity_mah, nominal_capacity_mah,
-                        design_capacity_mah, battery_serial,
-                        source, os_version, app_version)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        id, device_id, schema_version, measured_at, hardware_model, cycle_count,
+                        os_health_percent, os_condition, os_reported_at,
+                        full_charge_capacity_mah, nominal_capacity_mah, design_capacity_mah,
+                        battery_serial, raw_values, source, os_version, app_version, app_build)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
-                    UUID().uuidString, deviceID, now.unixMilliseconds, reading.cycleCount, reading.osHealthPercent,
-                    reading.osCondition?.rawValue, reading.estimatedHealthPercent, reading.fullChargeCapacityMAh,
-                    reading.nominalCapacityMAh, reading.designCapacityMAh, reading.batterySerial, reading.source.rawValue,
-                    Self.osVersion(d), appVersion,
+                    m.id.uuidString, deviceID, m.schemaVersion, m.measuredAt.unixMilliseconds, m.hardwareModel,
+                    m.cycleCount, m.osHealthPercent, m.osCondition?.rawValue, m.osReportedAt?.unixMilliseconds,
+                    m.fullChargeCapacityMAh, m.nominalCapacityMAh, m.designCapacityMAh,
+                    m.batterySerial, m.rawValues, m.source.rawValue, m.osVersion, m.appVersion, m.appBuild,
                 ])
-            try Self.markSeen(deviceID: deviceID, at: now, in: db)
+            try Self.markSeen(deviceID: deviceID, at: m.measuredAt, in: db)
             return true
         }
     }
 
-    /// Returns whether the reading was recorded; see `recordBattery`.
+    /// Returns whether the reading was recorded. A device without a serial number is never
+    /// stored, because its history could be mixed up with another device's.
     @discardableResult
     public func recordStorage(_ r: StorageReading, of d: DeviceIdentity, at: Date) throws -> Bool {
-        let now = Self.storedPrecision(at)
+        let now = at.inWholeMilliseconds
         return try database.write { db in
             guard let deviceID = try Self.saveDevice(d, at: now, in: db) else { return false }
             let last = try Self.lastKnownStorage(deviceID: deviceID, in: db)
@@ -95,8 +95,8 @@ public final class HistoryStore: Sendable {
                     """,
                 arguments: [
                     UUID().uuidString, deviceID, now.unixMilliseconds, r.percentageUsed, r.bytesWritten, r.bytesRead,
-                    r.powerCycles, r.powerOnHours, Self.text(r.model), Self.text(r.manufacturer),
-                    Self.osVersion(d), appVersion,
+                    r.powerCycles, r.powerOnHours, DeviceText.other(r.model), DeviceText.other(r.manufacturer),
+                    DeviceText.osVersion(d.osVersion), appVersion,
                 ])
             try Self.markSeen(deviceID: deviceID, at: now, in: db)
             return true
@@ -112,7 +112,7 @@ public final class HistoryStore: Sendable {
     /// alone, and nothing is written, when only `last_seen_at` would move by less than a
     /// minute: readings can come every few seconds.
     static func saveDevice(_ d: DeviceIdentity, at now: Date, in db: Database) throws -> String? {
-        guard let serial = serial(d.serial) else { return nil }
+        guard let serial = DeviceText.serial(d.serial) else { return nil }
         try db.execute(
             sql: """
                 INSERT INTO devices (
@@ -134,7 +134,7 @@ public final class HistoryStore: Sendable {
                 """,
             arguments: [
                 "id": UUID().uuidString, "kind": d.kind.rawValue, "serial": serial,
-                "model": text(d.hardwareModel), "chip": text(d.chip),
+                "model": DeviceText.other(d.hardwareModel), "chip": DeviceText.other(d.chip),
                 "memory": d.memoryBytes, "storage": d.storageBytes,
                 "now": now.unixMilliseconds, "day": Int64(RecordPolicy.interval * 1_000),
             ])
@@ -143,7 +143,7 @@ public final class HistoryStore: Sendable {
 
     /// The ID of the stored device with this serial number and kind, if any.
     static func deviceID(of d: DeviceIdentity, in db: Database) throws -> String? {
-        guard let serial = serial(d.serial) else { return nil }
+        guard let serial = DeviceText.serial(d.serial) else { return nil }
         return try String.fetchOne(
             db, sql: "SELECT id FROM devices WHERE serial = ? AND kind = ?", arguments: [serial, d.kind.rawValue])
     }
@@ -213,30 +213,6 @@ public final class HistoryStore: Sendable {
         }
     }
 
-    // Text comes from the measured device, which may send anything. It is trimmed, and blank
-    // or overlong text counts as unread, so that no reading can fill the disk.
-
-    private static func serial(_ text: String?) -> String? { usable(text, maxBytes: 64) }
-
-    private static func text(_ text: String?) -> String? { usable(text, maxBytes: 128) }
-
-    private static func usable(_ text: String?, maxBytes: Int) -> String? {
-        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
-        return text.isEmpty || text.utf8.count > maxBytes ? nil : text
-    }
-
-    /// Every record needs an OS version, so an overlong one is cut instead.
-    private static func osVersion(_ d: DeviceIdentity) -> String {
-        var version = d.osVersion.prefix(128)
-        while version.utf8.count > 128 { version.removeLast() }
-        return String(version)
-    }
-
-    /// Rounds the way the file does, so that times compare the same before and after storing.
-    static func storedPrecision(_ date: Date) -> Date {
-        Date(unixMilliseconds: date.unixMilliseconds)
-    }
-
     // MARK: - Reading
 
     /// Every device, first seen first.
@@ -252,12 +228,17 @@ public final class HistoryStore: Sendable {
     }
 
     /// In the order of recording, which is not that of the times if the clock was wrong.
-    public func batteryHistory(deviceID: UUID) throws -> [BatteryMeasurement] {
+    public func batteryHistory(deviceID: UUID) throws -> [BatteryRecord] {
         try database.read { db in
             try Row.fetchAll(
-                db, sql: "SELECT * FROM battery_measurements WHERE device_id = ? ORDER BY seq",
+                db,
+                sql: """
+                    SELECT battery_measurements.*, devices.kind, devices.serial
+                    FROM battery_measurements JOIN devices ON devices.id = device_id
+                    WHERE device_id = ? ORDER BY seq
+                    """,
                 arguments: [deviceID.uuidString]
-            ).map(BatteryMeasurement.init(row:))
+            ).map(BatteryRecord.init(row:))
         }
     }
 
@@ -279,7 +260,7 @@ public final class HistoryStore: Sendable {
     ) throws -> (percent: Int, measuredAt: Date)? {
         try database.read { db in
             guard let deviceID = try Self.deviceID(of: d, in: db) else { return nil }
-            if let serial = Self.serial(batterySerial),
+            if let serial = DeviceText.serial(batterySerial),
                let stored = try Self.lastKnownBattery(deviceID: deviceID, in: db)?.batterySerial,
                stored != serial { return nil }
             return try Row.fetchOne(

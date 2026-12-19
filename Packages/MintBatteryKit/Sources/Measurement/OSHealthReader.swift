@@ -5,10 +5,17 @@ import Foundation
 public struct OSHealthValues: Equatable, Sendable {
     public var percent: Int?
     public var condition: BatteryCondition?
+    /// The texts that the values were made of. Nil if `system_profiler` gave none.
+    var raw: RawValue?
 
     public init(percent: Int? = nil, condition: BatteryCondition? = nil) {
+        self.init(percent: percent, condition: condition, raw: nil)
+    }
+
+    init(percent: Int?, condition: BatteryCondition?, raw: RawValue?) {
         self.percent = percent
         self.condition = condition
+        self.raw = raw
     }
 }
 
@@ -50,9 +57,11 @@ public struct SystemProfilerHealthReader: OSHealthReading {
             guard let info = item["sppower_battery_health_info"] as? [String: Any] else { continue }
             // Unlike the percentage, the condition is not formatted for the region: the JSON
             // holds the untranslated key (Good), while the plain text and the app show a translation.
+            let capacityKey = "sppower_battery_health_maximum_capacity", conditionKey = "sppower_battery_health"
             return OSHealthValues(
-                percent: (info["sppower_battery_health_maximum_capacity"] as? String).flatMap(percent),
-                condition: (info["sppower_battery_health"] as? String).flatMap(BatteryCondition.init(systemProfilerText:)))
+                percent: (info[capacityKey] as? String).flatMap(percent),
+                condition: (info[conditionKey] as? String).flatMap(BatteryCondition.init(systemProfilerText:)),
+                raw: RawKeys(values: [capacityKey, conditionKey]).pick(from: info))
         }
         return OSHealthValues()
     }

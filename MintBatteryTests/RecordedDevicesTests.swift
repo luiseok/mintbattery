@@ -25,7 +25,7 @@ private struct Failed: Error {}
         }
         mac = MacMonitor(
             identity: thisMac, battery: OneBattery(reading: reading), osHealth: NoHealth(), storage: NoStorage(),
-            store: store)
+            store: store, app: .running)
     }
 
     /// The list after measuring this Mac once.

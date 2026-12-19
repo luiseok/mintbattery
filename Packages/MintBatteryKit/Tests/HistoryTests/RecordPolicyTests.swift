@@ -14,11 +14,11 @@ struct RecordPolicyTests {
         after seconds: TimeInterval, last: LastKnownBattery? = nil, _ change: (inout BatteryReading) -> Void = { _ in }
     ) throws -> Bool {
         try RecordPolicy.shouldRecord(
-            Sample.battery(change), last: last ?? self.last, at: start.addingTimeInterval(seconds))
+            Sample.measurement(at: start.addingTimeInterval(seconds), change), last: last ?? self.last)
     }
 
     @Test func firstReadingIsRecorded() throws {
-        #expect(try RecordPolicy.shouldRecord(Sample.battery(), last: nil, at: start))
+        #expect(try RecordPolicy.shouldRecord(Sample.measurement(at: start), last: nil))
         #expect(RecordPolicy.shouldRecord(Sample.storage(), last: nil, at: start))
     }
 
@@ -78,7 +78,7 @@ struct RecordPolicyTests {
             $0.designCapacityMAh = nil
             $0.batterySerial = "TESTBATTERY02"
         }
-        #expect(try !RecordPolicy.shouldRecord(Sample.battery(empty), last: nil, at: start))
+        #expect(try !RecordPolicy.shouldRecord(Sample.measurement(at: start, empty), last: nil))
         #expect(try !records(after: 60, empty))
         #expect(try !records(after: 86_400, empty))
 
@@ -87,11 +87,11 @@ struct RecordPolicyTests {
             { $0.nominalCapacityMAh = 5_800 }, { $0.designCapacityMAh = 6_249 },
         ]
         for value in values {
-            let reading = try Sample.battery {
+            let measurement = try Sample.measurement(at: start) {
                 empty(&$0)
                 value(&$0)
             }
-            #expect(RecordPolicy.shouldRecord(reading, last: nil, at: start))
+            #expect(RecordPolicy.shouldRecord(measurement, last: nil))
         }
     }
 

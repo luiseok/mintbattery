@@ -14,18 +14,22 @@ struct HistorySeriesTests {
     private struct Values {
         var day: Double?
         var os: Int?
-        var estimate: Double?
+        var estimate: Int?
         var serial: String?
     }
 
     /// Recorded in this order, one a day unless a row has a day of its own.
     private func series(_ values: [Values], now: Double = 1_000) -> HistorySeries {
         HistorySeries(values.enumerated().map { number, value in
-            BatteryMeasurement(
-                id: UUID(), seq: Int64(number), deviceID: UUID(), measuredAt: day(value.day ?? Double(number)),
-                cycleCount: nil, osHealthPercent: value.os, osCondition: nil, estimatedHealthPercent: value.estimate,
-                fullChargeCapacityMAh: nil, nominalCapacityMAh: nil, designCapacityMAh: nil,
-                batterySerial: value.serial, source: .macLocal, osVersion: "27.3.0", appVersion: "1.0.0")
+            var reading = BatteryReading(macProperties: ["CycleCount": 1])!
+            reading.osHealthPercent = value.os
+            reading.batterySerial = value.serial
+            (reading.fullChargeCapacityMAh, reading.designCapacityMAh) = (value.estimate, 100)
+            let device = DeviceIdentity(
+                kind: .mac, serial: "TESTDEVICE01", hardwareModel: "Mac15,6", osVersion: "27.3.0")
+            let measurement = BatteryMeasurement(
+                reading, of: device, at: day(value.day ?? Double(number)), app: AppVersion(version: "1.0.0", build: "1"))!
+            return BatteryRecord(seq: Int64(number), deviceID: UUID(), measurement: measurement)
         }, now: day(now))
     }
 

@@ -9,7 +9,7 @@ public struct HistorySeries: Equatable, Sendable {
     }
 
     public struct Row: Identifiable, Equatable, Sendable {
-        public let record: BatteryMeasurement
+        public let record: BatteryRecord
         /// The OS value. The estimate only if the OS never gave a value for this battery.
         public let health: Health?
         /// 0 for the first battery, and one more after each change. Nil if the serial number
@@ -30,26 +30,27 @@ public struct HistorySeries: Equatable, Sendable {
     public let batteryChangedAt: [Date]
 
     /// Takes the records in the order of recording.
-    public init(_ records: [BatteryMeasurement], now: Date) {
+    public init(_ records: [BatteryRecord], now: Date) {
+        let measurements = records.map(\.measurement)
         // Without a serial number of its own, a record is of the battery named before and after it.
-        let before = Self.carryingOver(records.map(\.batterySerial))
-        let after = Array(Self.carryingOver(records.reversed().map(\.batterySerial)).reversed())
+        let before = Self.carryingOver(measurements.map(\.batterySerial))
+        let after = Array(Self.carryingOver(measurements.reversed().map(\.batterySerial)).reversed())
         let serials = zip(before, after).map { $0 ?? $1 }
         let isKnown = records.indices.map {
-            records[$0].batterySerial != nil || before[$0] == nil || after[$0] == nil || before[$0] == after[$0]
+            measurements[$0].batterySerial != nil || before[$0] == nil || after[$0] == nil || before[$0] == after[$0]
         }
         let withOSValue = Set(
-            records.indices.filter { isKnown[$0] && records[$0].osHealthPercent != nil }.map { serials[$0] })
-        let inChart = Set(ChartSeries.inOrder(records.map(\.measuredAt), now: now))
+            records.indices.filter { isKnown[$0] && measurements[$0].osHealthPercent != nil }.map { serials[$0] })
+        let inChart = Set(ChartSeries.inOrder(measurements.map(\.measuredAt), now: now))
 
         var battery = 0
         rows = records.indices.map { i in
             let starts = i > 0 && serials[i] != serials[i - 1]
             if starts { battery += 1 }
             let health = if !isKnown[i] || withOSValue.contains(serials[i]) {
-                records[i].osHealthPercent.map { Health(percent: Double($0), isEstimated: false) }
+                measurements[i].osHealthPercent.map { Health(percent: Double($0), isEstimated: false) }
             } else {
-                records[i].estimatedHealthPercent.map { Health(percent: $0, isEstimated: true) }
+                measurements[i].estimatedHealthPercent.map { Health(percent: $0, isEstimated: true) }
             }
             return Row(
                 record: records[i], health: health, battery: isKnown[i] ? battery : nil, startsBattery: starts,
@@ -57,7 +58,7 @@ public struct HistorySeries: Equatable, Sendable {
         }
         let charted = rows.filter { $0.isInChart && $0.battery != nil }
         batteryChangedAt = zip(charted, charted.dropFirst())
-            .filter { $0.battery != $1.battery }.map(\.1.record.measuredAt)
+            .filter { $0.battery != $1.battery }.map(\.1.record.measurement.measuredAt)
     }
 
     private static func carryingOver(_ serials: [String?]) -> [String?] {

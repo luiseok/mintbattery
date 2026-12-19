@@ -89,12 +89,12 @@ struct HistoryView: View {
         RecordTable(
             title: "배터리",
             columns: [String(localized: "성능 최대치"), String(localized: "사이클 수"), String(localized: "배터리 상태")],
-            records: rows, time: \.record.measuredAt, isAfterChange: \.startsBattery
+            records: rows, time: \.record.measurement.measuredAt, isAfterChange: \.startsBattery
         ) { row in
             [
                 row.health.map { Formatting.health($0.percent, isEstimated: $0.isEstimated) },
-                row.record.cycleCount.map { Formatting.times($0) },
-                row.record.osCondition.map { Formatting.condition($0) },
+                row.record.measurement.cycleCount.map { Formatting.times($0) },
+                row.record.measurement.osCondition.map { Formatting.condition($0) },
             ]
         }
     }

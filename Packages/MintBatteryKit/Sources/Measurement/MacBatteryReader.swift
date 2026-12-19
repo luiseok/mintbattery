@@ -26,7 +26,7 @@ public struct MacBatteryReader: MacBatteryReading {
 
     static func result(_ properties: [String: Any]) -> MacBatteryResult {
         if let reading = BatteryReading(macProperties: properties) { return .reading(reading) }
-        return BatteryReading.bool(properties[kIOPMPSBatteryInstalledKey]) == false ? .noBattery : .failed
+        return RawValue(properties[kIOPMPSBatteryInstalledKey])?.flag == false ? .noBattery : .failed
     }
 }
 

@@ -53,14 +53,14 @@ enum DetailTab: Hashable { case status, history, analysis }
             store = nil
             storeState = .unavailable
         }
-        mac = MacMonitor(identity: .thisMac(), battery: battery, osHealth: osHealth, storage: storage, store: store)
+        mac = MacMonitor(
+            identity: .thisMac(), battery: battery, osHealth: osHealth, storage: storage, store: store, app: .running)
     }
 
     /// The model of the running app. Call it once: it starts measuring, until the app quits.
     static func live() -> AppModel {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let model = AppModel {
-            try HistoryStore(url: historyFile(), appVersion: version)
+            try HistoryStore(url: historyFile(), appVersion: AppVersion.running.version)
         }
         Task { await model.mac.run() }
         return model
@@ -79,5 +79,12 @@ enum DetailTab: Hashable { case status, history, analysis }
         isMeasuring = true
         defer { isMeasuring = false }
         await mac.measureNow(now: .now)
+    }
+}
+
+extension AppVersion {
+    static var running: AppVersion {
+        func text(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
+        return AppVersion(version: text("CFBundleShortVersionString"), build: text("CFBundleVersion"))
     }
 }

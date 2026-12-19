@@ -15,23 +15,14 @@ public struct DeviceRecord: Identifiable, Equatable, Sendable {
     public let lastSeenAt: Date
 }
 
-public struct BatteryMeasurement: Identifiable, Equatable, Sendable {
-    public let id: UUID
-    /// Goes up with every record. Unlike `measuredAt` it does not depend on the clock.
+/// A stored battery measurement with what only the file knows about it.
+public struct BatteryRecord: Identifiable, Equatable, Sendable {
+    /// Goes up with every record. Unlike the time of the measurement it does not depend on the clock.
     public let seq: Int64
     public let deviceID: UUID
-    public let measuredAt: Date
-    public let cycleCount: Int?
-    public let osHealthPercent: Int?
-    public let osCondition: BatteryCondition?
-    public let estimatedHealthPercent: Double?
-    public let fullChargeCapacityMAh: Int?
-    public let nominalCapacityMAh: Int?
-    public let designCapacityMAh: Int?
-    public let batterySerial: String?
-    public let source: MeasurementSource
-    public let osVersion: String
-    public let appVersion: String
+    public let measurement: BatteryMeasurement
+
+    public var id: UUID { measurement.id }
 }
 
 public struct StorageMeasurement: Identifiable, Equatable, Sendable {
@@ -61,23 +52,23 @@ extension DeviceRecord {
     }
 }
 
-extension BatteryMeasurement {
+extension BatteryRecord {
+    /// Needs the columns `kind` and `serial` of the device too.
     init(row: Row) throws {
-        id = try row.parse("id", UUID.init(uuidString:))
         seq = row["seq"]
         deviceID = try row.parse("device_id", UUID.init(uuidString:))
-        measuredAt = Date(unixMilliseconds: row["measured_at"])
-        cycleCount = row["cycle_count"]
-        osHealthPercent = row["os_health_percent"]
-        osCondition = (row["os_condition"] as String?).flatMap(BatteryCondition.init(rawValue:))
-        estimatedHealthPercent = row["estimated_health_percent"]
-        fullChargeCapacityMAh = row["full_charge_capacity_mah"]
-        nominalCapacityMAh = row["nominal_capacity_mah"]
-        designCapacityMAh = row["design_capacity_mah"]
-        batterySerial = row["battery_serial"]
-        source = try row.parse("source", MeasurementSource.init(rawValue:))
-        osVersion = row["os_version"]
-        appVersion = row["app_version"]
+        measurement = BatteryMeasurement(
+            id: try row.parse("id", UUID.init(uuidString:)), schemaVersion: row["schema_version"],
+            measuredAt: Date(unixMilliseconds: row["measured_at"]),
+            deviceKind: try row.parse("kind", DeviceKind.init(rawValue:)), deviceSerial: row["serial"],
+            hardwareModel: row["hardware_model"], osVersion: row["os_version"],
+            source: try row.parse("source", MeasurementSource.init(rawValue:)), batterySerial: row["battery_serial"],
+            cycleCount: row["cycle_count"], osHealthPercent: row["os_health_percent"],
+            osCondition: (row["os_condition"] as String?).flatMap(BatteryCondition.init(rawValue:)),
+            osReportedAt: (row["os_reported_at"] as Int64?).map(Date.init(unixMilliseconds:)),
+            fullChargeCapacityMAh: row["full_charge_capacity_mah"], nominalCapacityMAh: row["nominal_capacity_mah"],
+            designCapacityMAh: row["design_capacity_mah"], rawValues: row["raw_values"],
+            appVersion: row["app_version"], appBuild: row["app_build"])
     }
 }
 
@@ -105,12 +96,4 @@ extension Row {
         }
         return value
     }
-}
-
-extension Date {
-    init(unixMilliseconds: Int64) {
-        self.init(timeIntervalSince1970: Double(unixMilliseconds) / 1_000)
-    }
-
-    var unixMilliseconds: Int64 { Int64((timeIntervalSince1970 * 1_000).rounded()) }
 }

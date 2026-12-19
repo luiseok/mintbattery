@@ -32,18 +32,23 @@ enum Schema {
             seq INTEGER PRIMARY KEY,
             id TEXT NOT NULL UNIQUE,
             device_id TEXT NOT NULL REFERENCES devices (id) ON DELETE CASCADE,
+            schema_version INTEGER NOT NULL CHECK (schema_version > 0),
             measured_at INTEGER NOT NULL,
+            hardware_model TEXT,
             cycle_count INTEGER CHECK (cycle_count >= 0),
             os_health_percent INTEGER CHECK (os_health_percent BETWEEN 1 AND 100),
             os_condition TEXT CHECK (os_condition IN ('normal', 'service_recommended')),
-            estimated_health_percent REAL CHECK (estimated_health_percent > 0),
+            os_reported_at INTEGER
+                CHECK ((os_reported_at IS NULL) = (os_health_percent IS NULL AND os_condition IS NULL)),
             full_charge_capacity_mah INTEGER CHECK (full_charge_capacity_mah > 0),
             nominal_capacity_mah INTEGER CHECK (nominal_capacity_mah > 0),
             design_capacity_mah INTEGER CHECK (design_capacity_mah > 0),
             battery_serial TEXT,
+            raw_values TEXT NOT NULL CHECK (json_valid(raw_values)),
             source TEXT NOT NULL CHECK (source IN ('mac_local', 'usb_ios')),
             os_version TEXT NOT NULL,
-            app_version TEXT NOT NULL
+            app_version TEXT NOT NULL,
+            app_build TEXT NOT NULL
         ) STRICT;
         CREATE INDEX battery_measurements_by_device ON battery_measurements (device_id);
         CREATE INDEX battery_measurements_by_time ON battery_measurements (device_id, measured_at);

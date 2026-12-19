@@ -1,11 +1,10 @@
-import CoreFoundation
 import Foundation
 
 public enum MeasurementSource: String, Sendable { case macLocal = "mac_local", usbIOS = "usb_ios" }
 
 public enum PowerState: Sendable { case charging, full, pluggedNotCharging, onBattery }
 
-/// One battery measurement. A value that could not be read is `nil`, never 0.
+/// What one read of a battery gave. A value that could not be read is `nil`, never 0.
 public struct BatteryReading: Equatable, Sendable {
     public let source: MeasurementSource
     public var batterySerial: String?
@@ -19,70 +18,71 @@ public struct BatteryReading: Equatable, Sendable {
     public var voltageMV: Int?
     public var amperageMA: Int?
     public var powerState: PowerState?       // nil when the state cannot be determined
+    /// When the OS values were read, if that was not together with the rest.
+    private(set) var osReportedAt: Date?
+    /// What the values above were made of, by the dictionary it was read from.
+    var raw: [String: RawValue]
 
     /// Full charge capacity as a percentage of design capacity. Always an estimate.
     public var estimatedHealthPercent: Double? {
-        guard let full = fullChargeCapacityMAh, full > 0,
-              let design = designCapacityMAh, design > 0 else { return nil }
+        Self.estimatedHealthPercent(full: fullChargeCapacityMAh, design: designCapacityMAh)
+    }
+
+    static func estimatedHealthPercent(full: Int?, design: Int?) -> Double? {
+        guard let full, full > 0, let design, design > 0 else { return nil }
         let percent = Double(full) / Double(design) * 100
         // A new battery can exceed its design capacity; far beyond that is a bad read.
         return percent <= 150 ? percent : nil
     }
 
     public init?(macProperties: [String: Any]) {
-        let batteryData = macProperties["BatteryData"] as? [String: Any]
-        self.init(
-            source: .macLocal, containers: [macProperties, batteryData], healthContainers: [],
-            fullChargeSources: [(macProperties, ["AppleRawMaxCapacity"]), (batteryData, ["AppleRawMaxCapacity"])],
-            power: macProperties)
+        self.init(source: .macLocal, raw: ["battery": RawKeys.mac.pick(from: macProperties)])
     }
 
     public init?(iosProperties: [String: Any], pack: [String: Any]?) {
-        let batteryData = iosProperties["BatteryData"] as? [String: Any]
-        let packData = pack?["BatteryData"] as? [String: Any]
-        // Lookup order: top level, BatteryData, pack BatteryData, pack top level.
-        // A top-level FullChargeCapacity can be a percentage on iPads, so that key
-        // is only read from BatteryData dictionaries.
-        let raw = ["AppleRawMaxCapacity"]
-        let withFull = ["AppleRawMaxCapacity", "FullChargeCapacity"]
-        self.init(
-            source: .usbIOS, containers: [iosProperties, batteryData, packData, pack],
-            healthContainers: [batteryData, packData],
-            fullChargeSources: [(iosProperties, raw), (batteryData, withFull), (packData, withFull), (pack, raw)],
-            power: iosProperties)
+        var raw = ["battery": RawKeys.ios.pick(from: iosProperties)]
+        raw["pack"] = pack.map(RawKeys.pack.pick)
+        self.init(source: .usbIOS, raw: raw)
     }
 
-    private init?(
-        source: MeasurementSource, containers: [[String: Any]?], healthContainers: [[String: Any]?],
-        fullChargeSources: [([String: Any]?, [String])], power: [String: Any]
-    ) {
-        // `containers` is ordered by precedence; the first entry is the top level.
-        let all = containers.compactMap { $0 }
-        if Self.bool(power["BatteryInstalled"]) == false { return nil }
+    /// Adds what macOS says about the battery of this Mac, which the battery itself does not report.
+    public mutating func add(_ os: OSHealthValues, readAt: Date) {
+        osHealthPercent = os.percent
+        osCondition = os.condition
+        osReportedAt = readAt
+        raw["system_profiler"] = os.raw
+    }
+
+    private init?(source: MeasurementSource, raw: [String: RawValue]) {
+        let top = raw["battery"], pack = raw["pack"]
+        if top?["BatteryInstalled"]?.flag == false { return nil }
+        // Ordered by precedence. Not every one has every key; see `RawKeys`.
+        let all = [top, top?["BatteryData"], pack?["BatteryData"], pack].compactMap { $0 }
 
         func integer(_ key: String, signed: Bool = false, where isValid: (Int) -> Bool = { _ in true }) -> Int? {
-            all.lazy.compactMap { Self.integer($0[key], signed: signed) }.first(where: isValid)
+            all.lazy.compactMap { $0[key]?.integer(signed: signed) }.first(where: isValid)
         }
         func flag(_ key: String) -> Bool? {
-            all.lazy.compactMap { Self.bool($0[key]) }.first
+            all.lazy.compactMap { $0[key]?.flag }.first
         }
 
         self.source = source
+        self.raw = raw
         designCapacityMAh = integer("DesignCapacity", where: Self.isCapacity)
         nominalCapacityMAh = integer("NominalChargeCapacity", where: Self.isCapacity)
-        fullChargeCapacityMAh = fullChargeSources.lazy
-            .flatMap { dict, keys in keys.lazy.compactMap { Self.integer(dict?[$0], signed: false) } }
+        fullChargeCapacityMAh = all.lazy
+            .flatMap { [$0["AppleRawMaxCapacity"], $0["FullChargeCapacity"]] }
+            .compactMap { $0?.integer() }
             .first(where: Self.isCapacity)
         cycleCount = integer("CycleCount") { $0 != Self.invalidRead }
         voltageMV = integer("Voltage") { $0 > 0 && $0 != Self.invalidRead }
         amperageMA = integer("Amperage", signed: true)
         chargePercent = all.lazy.compactMap(Self.chargePercent).first
         batterySerial = all.lazy
-            .compactMap { $0["Serial"] as? String }
+            .compactMap { $0["Serial"]?.text }
             .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        osHealthPercent = healthContainers.lazy
-            .compactMap { ($0?["LifetimeData"] as? [String: Any])?["NccpFiltered"] }
-            .compactMap { Self.integer($0, signed: false) }
+        osHealthPercent = all.lazy
+            .compactMap { $0["LifetimeData"]?["NccpFiltered"]?.integer() }
             .first { (1...100).contains($0) }
 
         let charging = flag("IsCharging")
@@ -112,35 +112,15 @@ public struct BatteryReading: Equatable, Sendable {
     /// `CurrentCapacity` is a percent when `MaxCapacity` is 100 or absent, and a raw
     /// value relative to `MaxCapacity` otherwise. Unusable values are nil so the
     /// lookup moves on to the next container.
-    private static func chargePercent(in dict: [String: Any]) -> Int? {
-        guard let current = integer(dict["CurrentCapacity"], signed: false) else { return nil }
+    private static func chargePercent(in group: RawValue) -> Int? {
+        guard let current = group["CurrentCapacity"]?.integer() else { return nil }
         let percent: Double
-        if let max = integer(dict["MaxCapacity"], signed: false), max > 0, max != 100 {
+        if let max = group["MaxCapacity"]?.integer(), max > 0, max != 100 {
             percent = (Double(current) / Double(max) * 100).rounded()
         } else {
             percent = Double(current)
         }
         // Range-check before converting: Int(Double) traps on huge device-supplied values.
         return (0...100).contains(percent) ? Int(percent) : nil
-    }
-
-    /// IORegistry integers can arrive as unsigned 64-bit two's complement, so signed
-    /// fields are reinterpreted. Booleans, floats and strings are not integers.
-    private static func integer(_ raw: Any?, signed: Bool) -> Int? {
-        guard let number = raw as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID(),
-              CFNumberIsFloatType(number) == false else { return nil }
-        let value = Int(truncatingIfNeeded: number.int64Value)
-        return value < 0 && !signed ? nil : value
-    }
-
-    /// A real boolean, or the number 0 or 1 (macOS 27.3 stores some flags that way).
-    static func bool(_ raw: Any?) -> Bool? {
-        if let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue }
-        switch integer(raw, signed: false) {
-        case 0: return false
-        case 1: return true
-        default: return nil
-        }
     }
 }

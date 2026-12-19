@@ -23,7 +23,7 @@ enum RecordPolicy {
 
     /// Capacity in mAh fluctuates on every read, so it is not a reason to record. A reading
     /// without any value is never recorded: it would only put off the next daily record.
-    static func shouldRecord(_ new: BatteryReading, last: LastKnownBattery?, at now: Date) -> Bool {
+    static func shouldRecord(_ new: BatteryMeasurement, last: LastKnownBattery?) -> Bool {
         guard new.cycleCount != nil || new.osHealthPercent != nil || new.osCondition != nil
                 || new.fullChargeCapacityMAh != nil
                 || new.nominalCapacityMAh != nil || new.designCapacityMAh != nil else { return false }
@@ -32,7 +32,7 @@ enum RecordPolicy {
             || isChange(new.osHealthPercent, from: last.osHealthPercent)
             || isChange(new.osCondition, from: last.osCondition)
             || isChange(new.batterySerial, from: last.batterySerial)
-            || isDue(last: last.measuredAt, now: now)
+            || isDue(last: last.measuredAt, now: new.measuredAt)
     }
 
     static func shouldRecord(_ new: StorageReading, last: LastKnownStorage?, at now: Date) -> Bool {

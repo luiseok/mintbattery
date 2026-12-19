@@ -6,6 +6,8 @@ import Testing
 
 /// Synthetic readings and devices.
 enum Sample {
+    static let app = AppVersion(version: "1.0.0", build: "7")
+
     private static var macProperties: [String: Any] { [
         "Serial": "TESTBATTERY01", "CycleCount": 109, "CurrentCapacity": 85, "MaxCapacity": 100,
         "BatteryData": ["AppleRawMaxCapacity": 5_545, "NominalChargeCapacity": 5_800, "DesignCapacity": 6_249],
@@ -17,6 +19,12 @@ enum Sample {
         reading.osCondition = .normal
         change(&reading)
         return reading
+    }
+
+    static func measurement(
+        of device: DeviceIdentity = mac(), at date: Date, _ change: (inout BatteryReading) -> Void = { _ in }
+    ) throws -> BatteryMeasurement {
+        try #require(try BatteryMeasurement(battery(change), of: device, at: date, app: app))
     }
 
     static func storage(_ change: (inout StorageReading) -> Void = { _ in }) -> StorageReading {
@@ -33,6 +41,14 @@ enum Sample {
             memoryBytes: 38_654_705_664, storageBytes: 994_662_584_320, osVersion: "27.3.0")
         change(&identity)
         return identity
+    }
+}
+
+extension HistoryStore {
+    /// Records what a reader makes of the reading: nothing for a device without a serial number.
+    @discardableResult
+    func recordBattery(_ reading: BatteryReading, of device: DeviceIdentity, at date: Date) throws -> Bool {
+        try BatteryMeasurement(reading, of: device, at: date, app: Sample.app).map { try recordBattery($0) } ?? false
     }
 }
 

@@ -62,24 +62,24 @@ struct HistoryContent: Equatable, Sendable {
     let batteryTimes, storageTimes: ClosedRange<Date>?
 
     /// Takes the records in the order of recording.
-    init(battery: [BatteryMeasurement], storage: [StorageMeasurement], now: Date) {
+    init(battery: [BatteryRecord], storage: [StorageMeasurement], now: Date) {
         let history = HistorySeries(battery, now: now)
         func series(_ value: (HistorySeries.Row) -> (Double, isEstimated: Bool)?) -> Series {
             Self.series(history.rows.compactMap { row in
                 value(row).map {
                     Value(
                         point: Point(
-                            id: row.id, at: row.record.measuredAt, value: $0.0, isEstimated: $0.isEstimated,
+                            id: row.id, at: row.record.measurement.measuredAt, value: $0.0, isEstimated: $0.isEstimated,
                             line: row.battery),
                         isInChart: row.isInChart, isCurrent: row.isOfCurrentBattery)
                 }
             })
         }
         health = series { row in row.health.map { ($0.percent, $0.isEstimated) } }
-        cycles = series { row in row.record.cycleCount.map { (Double($0), false) } }
+        cycles = series { row in row.record.measurement.cycleCount.map { (Double($0), false) } }
         hasBatteryChanged = history.rows.contains(where: \.startsBattery)
         batteryChangedAt = history.batteryChangedAt
-        batteryTimes = Self.axis(history.rows.filter(\.isInChart).map(\.record.measuredAt))
+        batteryTimes = Self.axis(history.rows.filter(\.isInChart).map(\.record.measurement.measuredAt))
         self.battery = history.rows.reversed()
 
         let inChart = ChartSeries.inOrder(storage.map(\.measuredAt), now: now)

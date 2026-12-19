@@ -20,6 +20,7 @@ struct MacMonitorTests {
 
     private static let identity = DeviceIdentity(
         kind: .mac, serial: "TESTDEVICE01", hardwareModel: "Mac15,6", osVersion: "27.3.0")
+    private static let app = AppVersion(version: "1.0.0", build: "7")
     /// `AppleRawMaxCapacity` ÷ `DesignCapacity` of the synthetic battery.
     private static let estimate = 5_000.0 / 6_250 * 100
 
@@ -27,7 +28,7 @@ struct MacMonitorTests {
         battery = FakeReader(try Self.reading())
         store = try HistoryStore.inMemory(appVersion: "1.0.0")
         monitor = MacMonitor(
-            identity: Self.identity, battery: battery, osHealth: osHealth, storage: storage, store: store)
+            identity: Self.identity, battery: battery, osHealth: osHealth, storage: storage, store: store, app: Self.app)
     }
 
     private static func reading(serial: String? = "TESTBATTERY01", cycles: Int? = 109) throws -> BatteryReading {
@@ -53,7 +54,8 @@ struct MacMonitorTests {
 
     /// A monitor as after starting the app again: same readers and file, nothing remembered.
     private func relaunched() -> MacMonitor {
-        MacMonitor(identity: Self.identity, battery: battery, osHealth: osHealth, storage: storage, store: store)
+        MacMonitor(
+            identity: Self.identity, battery: battery, osHealth: osHealth, storage: storage, store: store, app: Self.app)
     }
 
     private func osValue(_ percent: Double, at date: Date) -> HealthValue {
@@ -66,7 +68,9 @@ struct MacMonitorTests {
 
     private func deviceID() throws -> UUID { try #require(try store.devices().first).id }
 
-    private func batteryRows() throws -> [BatteryMeasurement] { try store.batteryHistory(deviceID: deviceID()) }
+    private func batteryRows() throws -> [BatteryMeasurement] {
+        try store.batteryHistory(deviceID: deviceID()).map(\.measurement)
+    }
 
     private func storageRows() throws -> [StorageMeasurement] { try store.storageHistory(deviceID: deviceID()) }
 
@@ -130,6 +134,47 @@ struct MacMonitorTests {
         #expect(try storageRows().count == 1)
         #expect(try sampleTimes() == [0])
         #expect(monitor.historyRevision == 1)
+    }
+
+    /// The OS values keep their own time and text: they can be up to an hour older than the rest.
+    @Test func recordsAreCompleteMeasurements() async throws {
+        await monitor.tick(now: start)
+        battery.value = try Self.reading(cycles: 110)
+        osHealth.value = 91
+        await monitor.tick(now: after(5))
+        battery.value = try Self.reading(serial: "TESTBATTERY02", cycles: nil)
+        await monitor.tick(now: after(10))
+        osHealth.value = 90                         // not read for this: the count is no change
+        battery.value?.cycleCount = 110
+        await monitor.tick(now: after(15))
+
+        let rows = try batteryRows()
+        #expect(rows.map(\.measuredAt) == [0, 5, 10, 15].map(after))
+        #expect(rows.map(\.osReportedAt) == [0, 5, 10, 10].map(after))
+        #expect(rows.map(\.osHealthPercent) == [92, 91, 91, 91])
+        for (row, read) in zip(rows, [1, 2, 3, 3]) {
+            #expect(row.rawValues == #"{"battery":{"Amperage":-500,"BatteryData":{"AppleRawMaxCapacity":5000,"#
+                + #""DesignCapacity":6250},"CurrentCapacity":85,"MaxCapacity":100,"Voltage":12000},"#
+                + #""system_profiler":"read \#(read)"}"#)
+            #expect(row.deviceKind == .mac && row.deviceSerial == "TESTDEVICE01" && row.source == .macLocal)
+            #expect(row.hardwareModel == "Mac15,6" && row.osVersion == "27.3.0")
+            #expect(row.appVersion == "1.0.0" && row.appBuild == "7")
+        }
+    }
+
+    @Test func failedOSReadLeavesNoOldValueOrTime() async throws {
+        await monitor.tick(now: start)
+        osHealth.value = nil
+        osHealth.condition = nil
+        await monitor.tick(now: after(hour))
+        battery.value = try Self.reading(cycles: nil)
+        await monitor.tick(now: after(day))         // the daily record
+        let row = try #require(try batteryRows().last)
+        #expect(row.measuredAt == after(day))
+        #expect(row.osHealthPercent == nil && row.osCondition == nil && row.osReportedAt == nil)
+        // The text that could not be used is of the failed read, not of the one before.
+        #expect(row.rawValues.hasSuffix(#""system_profiler":"read 3"}"#))
+        #expect(monitor.health == osValue(92, at: start))
     }
 
     @Test func revisionCountsTicksThatStored() async throws {
@@ -370,7 +415,7 @@ struct MacMonitorTests {
     @Test func missingStoreStillMeasures() async {
         osHealth.value = nil
         let monitor = MacMonitor(
-            identity: Self.identity, battery: battery, osHealth: osHealth, storage: storage, store: nil)
+            identity: Self.identity, battery: battery, osHealth: osHealth, storage: storage, store: nil, app: Self.app)
         for minute in [0, 1, 3] { await monitor.tick(now: after(Double(minute) * 60)) }
         #expect(monitor.battery == battery.value)
         #expect(monitor.health == estimated(at: after(180)))

@@ -18,7 +18,7 @@ extension HistoryStore {
         let voltage = r.voltageMV.flatMap { $0 > 0 ? $0 : nil }
         let charge = r.chargePercent.flatMap { (0...100).contains($0) ? $0 : nil }
         guard voltage != nil || r.amperageMA != nil || charge != nil else { return false }
-        let now = Self.storedPrecision(at)
+        let now = at.inWholeMilliseconds
         return try database.write { db in
             guard let deviceID = try Self.saveDevice(d, at: now, in: db) else { return false }
             try db.execute(

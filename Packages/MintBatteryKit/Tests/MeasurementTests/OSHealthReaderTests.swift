@@ -58,14 +58,26 @@ struct OSHealthReaderTests {
         #expect(condition("") == nil)
         #expect(condition("정상") == nil)          // translated text is not guessed
         #expect(condition("Gut") == nil)
-        #expect(SystemProfilerHealthReader.parse(json("92%", condition: "Good")) == .init(percent: 92, condition: .normal))
     }
 
+    /// The texts are kept as they are, whatever they mean.
     @Test func eitherValueMayBeMissing() {
-        #expect(SystemProfilerHealthReader.parse(json(nil, condition: "Good")) == .init(percent: nil, condition: .normal))
-        #expect(SystemProfilerHealthReader.parse(json("garbage", condition: "Fair"))
-            == .init(percent: nil, condition: .serviceRecommended))
-        #expect(SystemProfilerHealthReader.parse(json("92%", condition: "???")) == .init(percent: 92, condition: nil))
+        func expect(
+            _ percent: Int?, _ condition: BatteryCondition?, from capacity: String?, _ text: String?,
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) {
+            var raw: [String: RawValue] = [:]
+            raw["sppower_battery_health_maximum_capacity"] = capacity.map(RawValue.text)
+            raw["sppower_battery_health"] = text.map(RawValue.text)
+            #expect(
+                SystemProfilerHealthReader.parse(json(capacity, condition: text))
+                    == OSHealthValues(percent: percent, condition: condition, raw: .group(raw)),
+                sourceLocation: sourceLocation)
+        }
+        expect(92, .normal, from: "92%", "Good")
+        expect(nil, .normal, from: nil, "Good")
+        expect(nil, .serviceRecommended, from: "garbage", "Fair")
+        expect(92, nil, from: "92%", "???")
     }
 
     @Test func requestsAShorterHelperTimeLimit() {
@@ -141,7 +153,8 @@ struct OSHealthReaderTests {
             + "head -c 1000000 /dev/zero | tr '\\0' a; printf '\"}]}'"
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", script], timeout: .seconds(10))
-        #expect(await reader.readHealth() == .init(percent: 88, condition: .normal))
+        let values = await reader.readHealth()
+        #expect(values.percent == 88 && values.condition == .normal)
     }
 
     @Test func failureYieldsNil() async {
