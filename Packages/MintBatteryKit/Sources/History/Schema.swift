@@ -18,13 +18,14 @@ enum Schema {
         CREATE TABLE devices (
             id TEXT NOT NULL PRIMARY KEY,
             kind TEXT NOT NULL CHECK (kind IN ('mac', 'iphone', 'ipad')),
-            serial TEXT NOT NULL UNIQUE CHECK (trim(serial) <> ''),
+            serial TEXT NOT NULL CHECK (trim(serial) <> ''),
             hardware_model TEXT,
             chip TEXT,
             memory_bytes INTEGER CHECK (memory_bytes > 0),
             storage_bytes INTEGER CHECK (storage_bytes > 0),
             first_seen_at INTEGER NOT NULL,
-            last_seen_at INTEGER NOT NULL CHECK (last_seen_at >= first_seen_at)
+            last_seen_at INTEGER NOT NULL CHECK (last_seen_at >= first_seen_at),
+            UNIQUE (serial, kind)
         ) STRICT;
 
         CREATE TABLE battery_measurements (

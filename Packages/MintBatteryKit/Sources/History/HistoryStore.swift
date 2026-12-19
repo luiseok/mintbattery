@@ -100,9 +100,9 @@ public final class HistoryStore: Sendable {
         }
     }
 
-    /// Creates or updates the row of a device and returns its ID. Returns nil, and changes
-    /// nothing, without a usable serial number or when a device of another kind has it: a phone
-    /// claiming this Mac's serial number must not write into the Mac's history.
+    /// Creates or updates the row of a device and returns its ID, or nil without a usable
+    /// serial number. The kind is part of the identity: a phone claiming this Mac's serial
+    /// number must neither write into the Mac's history nor keep the Mac from being recorded.
     ///
     /// A value that could not be read never replaces a known one. A time a day or more before
     /// `last_seen_at` means that the clock was wrong then and is right now. The row is left
@@ -115,20 +115,19 @@ public final class HistoryStore: Sendable {
                 INSERT INTO devices (
                     id, kind, serial, hardware_model, chip, memory_bytes, storage_bytes, first_seen_at, last_seen_at)
                 VALUES (:id, :kind, :serial, :model, :chip, :memory, :storage, :now, :now)
-                ON CONFLICT (serial) DO UPDATE SET
+                ON CONFLICT (serial, kind) DO UPDATE SET
                     hardware_model = coalesce(excluded.hardware_model, hardware_model),
                     chip = coalesce(excluded.chip, chip),
                     memory_bytes = coalesce(excluded.memory_bytes, memory_bytes),
                     storage_bytes = coalesce(excluded.storage_bytes, storage_bytes),
                     first_seen_at = iif(:now <= last_seen_at - :day, min(:now, first_seen_at), first_seen_at),
                     last_seen_at = iif(:now <= last_seen_at - :day, :now, max(:now, last_seen_at))
-                WHERE kind = excluded.kind AND (
-                    :now >= last_seen_at + 60000
+                WHERE :now >= last_seen_at + 60000
                     OR :now <= last_seen_at - :day
                     OR coalesce(excluded.hardware_model, hardware_model) IS NOT hardware_model
                     OR coalesce(excluded.chip, chip) IS NOT chip
                     OR coalesce(excluded.memory_bytes, memory_bytes) IS NOT memory_bytes
-                    OR coalesce(excluded.storage_bytes, storage_bytes) IS NOT storage_bytes)
+                    OR coalesce(excluded.storage_bytes, storage_bytes) IS NOT storage_bytes
                 """,
             arguments: [
                 "id": UUID().uuidString, "kind": d.kind.rawValue, "serial": serial,
@@ -263,7 +262,7 @@ public final class HistoryStore: Sendable {
     }
 
     /// The health the OS last reported for the battery now in the device, never an estimate,
-    /// and when that was recorded. Nil for a device of another kind with the same serial number.
+    /// and when that was recorded.
     public func lastKnownOSHealth(of d: DeviceIdentity) throws -> (percent: Int, measuredAt: Date)? {
         try database.read { db in
             guard let deviceID = try Self.deviceID(of: d, in: db) else { return nil }

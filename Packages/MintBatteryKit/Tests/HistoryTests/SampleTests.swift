@@ -51,9 +51,11 @@ struct SampleTests {
 
         // A phone claiming the Mac's serial number must not write into the Mac's samples.
         try store.recordBattery(Sample.battery(), of: Sample.mac(), at: start)
+        let mac = try #require(try store.devices().first)
         let phone = DeviceIdentity(kind: .iphone, serial: "TESTDEVICE01", hardwareModel: "iPhone16,1", osVersion: "27.0")
-        #expect(try !store.recordSample(reading(), of: phone, at: after(1)))
-        #expect(try rowCount(store, "battery_samples") == 0)
+        #expect(try store.recordSample(reading(), of: phone, at: after(1)))
+        #expect(try rowCount(store, "battery_samples") == 1)
+        #expect(try store.samples(deviceID: mac.id, since: start).isEmpty)
     }
 
     @Test func roundTripsSamplesAndKeepsUnreadValuesNil() throws {

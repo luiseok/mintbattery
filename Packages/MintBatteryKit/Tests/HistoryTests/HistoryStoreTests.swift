@@ -403,16 +403,25 @@ struct HistoryStoreTests {
         #expect(try seen(at: after(day)) == [start, after(day)])
     }
 
-    @Test func sameSerialOfAnotherKindChangesNothing() throws {
+    /// A connected phone can claim any serial number. It must neither reach this Mac's history
+    /// nor, by being first, keep this Mac from being recorded.
+    @Test func sameSerialOfAnotherKindIsAnotherDevice() throws {
         let store = try HistoryStore.inMemory(appVersion: "1.0.0")
-        try store.recordBattery(Sample.battery(), of: Sample.mac(), at: start)
-        let before = (try store.devices(), try rowCounts(store))
         let phone = DeviceIdentity(
             kind: .iphone, serial: "TESTDEVICE01", hardwareModel: "iPhone16,1", osVersion: "27.0")
-        #expect(try !store.recordBattery(Sample.battery { $0.cycleCount = 1 }, of: phone, at: after(2 * day)))
-        #expect(try !store.recordStorage(Sample.storage(), of: phone, at: after(2 * day)))
-        #expect(try store.devices() == before.0)
-        #expect(try rowCounts(store) == before.1)
+        #expect(try store.recordBattery(Sample.battery { $0.osHealthPercent = 1 }, of: phone, at: start))
+        #expect(try store.recordBattery(Sample.battery { $0.osHealthPercent = 92 }, of: Sample.mac(), at: after(60)))
+        #expect(try store.recordBattery(Sample.battery { $0.osHealthPercent = 2 }, of: phone, at: after(120)))
+
+        let devices = try store.devices()
+        #expect(devices.map(\.kind) == [.iphone, .mac])
+        #expect(devices.map(\.hardwareModel) == ["iPhone16,1", "Mac15,6"])
+        #expect(try devices.map { try store.batteryHistory(deviceID: $0.id).map(\.osHealthPercent) } == [[1, 2], [92]])
+        #expect(try store.lastKnownOSHealth(of: Sample.mac())?.percent == 92)
+
+        try store.deleteDevice(id: devices[0].id)
+        #expect(try store.devices() == [devices[1]])
+        #expect(try store.batteryHistory(deviceID: devices[1].id).count == 1)
     }
 
     @Test func overlongTextCountsAsUnread() throws {
