@@ -22,7 +22,9 @@ DEAD_CODE_STRIPPING = YES
 
 // USB devices cannot be reached from the sandbox.
 ENABLE_APP_SANDBOX = NO
-ENABLE_HARDENED_RUNTIME = YES
+// An app signed ad hoc could not load bundled libraries under the Hardened Runtime.
+ENABLE_HARDENED_RUNTIME = $(HARDENED_FOR_TEAM_$(DEVELOPMENT_TEAM:default=NONE):default=YES)
+HARDENED_FOR_TEAM_NONE = NO
 
 // With a team: its Apple Development certificate. Without one: ad hoc.
 CODE_SIGN_STYLE = Automatic
