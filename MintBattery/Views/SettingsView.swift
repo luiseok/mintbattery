@@ -42,7 +42,7 @@ struct SettingsView: View {
         .frame(minHeight: 360, maxHeight: .infinity)
         .sheet(item: $shownLicense) { LicenseText(license: $0) }
         .alert(chosenDevice?.confirmationTitle ?? "", isPresented: $isConfirming, presenting: chosenDevice) { device in
-            Button("삭제", role: .destructive) { Task { await devices?.delete(device) } }
+            Button("삭제", role: .destructive) { Task { await model.deleteRecords(of: device) } }
             Button("취소", role: .cancel) {}
         } message: {
             Text(devices?.confirmationMessage(for: $0) ?? "")

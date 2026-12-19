@@ -207,6 +207,26 @@ final class FakePhones: USBDeviceSource {
         #expect(recorded.past.isEmpty)
     }
 
+    /// Also if it was chosen while it was not connected: its records have a new ID afterwards.
+    @Test func theWindowStaysWithAConnectedDeviceWhoseRecordsAreDeleted() async throws {
+        phones.plugIn("TESTUDID01", try phone())
+        await update()
+        phones.unplug("TESTUDID01")
+        await update(after: 5)
+        let past = try #require(recorded.past.first)
+        model.selection = .past(past.id)
+        phones.plugIn("TESTUDID01", try phone())
+        await update(after: 10)
+        await model.deleteRecords(of: past)
+        #expect(model.shown == .connected(udid: "TESTUDID01"))
+
+        phones.unplug("TESTUDID01")
+        await update(after: 15)
+        let new = try #require(recorded.past.first)
+        #expect(new.id != past.id)
+        #expect(model.shown == .past(new.id))
+    }
+
     @Test func deletingAPastDeviceRemovesIt() async throws {
         phones.plugIn("TESTUDID01", try phone())
         await update()
@@ -215,7 +235,7 @@ final class FakePhones: USBDeviceSource {
         let past = try #require(recorded.past.first)
         model.selection = .past(past.id)
         #expect(!recorded.confirmationMessage(for: past).contains("새 기록을 시작합니다"))
-        await recorded.delete(past)
+        await model.deleteRecords(of: past)
         #expect(recorded.past.isEmpty)
         #expect(model.shown == .thisMac)
     }

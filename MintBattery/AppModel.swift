@@ -129,6 +129,13 @@ enum DetailTab: Hashable { case status, history, analysis }
         usb.isVisible = mac.isVisible
     }
 
+    /// A connected device gets a new record, with another ID, so the window has to follow the
+    /// connection from now on.
+    func deleteRecords(of device: RecordedDevices.Device) async {
+        if case .connected = shown { selection = shown }
+        await recorded?.delete(device)
+    }
+
     /// Measures the device that the window shows.
     func measureNow() async {
         let device = shown
