@@ -104,6 +104,27 @@ final class FakePhones: USBDeviceSource {
         #expect(model.usb.devices.map(model.name) == ["iPhone 15 Pro"])
     }
 
+    @Test func aFailedQueryForgetsNothing() async throws {
+        phones.plugIn("TESTUDID01", try phone())
+        await update()
+        model.selection = .connected(udid: "TESTUDID01")
+        let device = try #require(recorded.loaded.first)
+
+        try model.store?.close()
+        await update(after: 5)
+        #expect(recorded.query.state == .failed)
+        #expect(recorded.past.isEmpty)
+        #expect(recorded.connection(of: device)?.id == "TESTUDID01")
+        phones.unplug("TESTUDID01")
+        await update(after: 10)
+        #expect(recorded.past == [device])
+        #expect(model.shown == .past(device.id))
+        phones.plugIn("TESTUDID01", .needsTrust)
+        await update(after: 15)
+        #expect(recorded.past.isEmpty)
+        #expect(model.usb.devices.map(model.name) == ["iPhone 15 Pro"])
+    }
+
     @Test func withoutRecordsThisMacIsShownInstead() async throws {
         phones.plugIn("TESTUDID01", .needsTrust)
         await update()

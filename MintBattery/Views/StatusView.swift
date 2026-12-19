@@ -318,12 +318,15 @@ struct ReadingRow: View {
 /// Shows the serial number only after a click, so that it does not end up in screenshots.
 private struct SerialRow: View {
     let serial: String
-    @State private var isRevealed = false
+    /// The same row can show another device later, whose number was not clicked.
+    @State private var revealedSerial: String?
+
+    private var isRevealed: Bool { revealedSerial == serial }
 
     var body: some View {
         LabeledContent {
             Button {
-                isRevealed.toggle()
+                revealedSerial = isRevealed ? nil : serial
             } label: {
                 HStack {
                     Text(isRevealed ? serial : Formatting.maskedSerial(serial)).monospaced()

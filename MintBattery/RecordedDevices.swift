@@ -22,6 +22,8 @@ import Observation
     }
 
     let query = Query<[Device]>()
+    /// What the last query that worked found. Empty before that.
+    private(set) var loaded: [Device] = []
     private(set) var isDeleting = false
     private(set) var problem: Problem?
 
@@ -50,11 +52,9 @@ import Observation
                 Device(record: $0, name: names[$0.id] ?? Formatting.deviceName(identity), isThisMac: $0.id == thisMac)
             }
         }
+        if case .loaded(let devices) = query.state { loaded = devices }
         for connected in usb.devices { known[connected.id] = device(of: connected)?.id }
     }
-
-    /// Empty until the first `refresh` has ended.
-    var loaded: [Device] { if case .loaded(let devices) = query.state { devices } else { [] } }
 
     /// Those that are neither this Mac nor connected.
     var past: [Device] {
@@ -93,6 +93,7 @@ import Observation
             }
         }
         problem = outcome
+        if outcome != .notDeleted { loaded.removeAll { $0.id == device.id } }    // also if the query fails
         await refresh()
         isDeleting = false
         guard outcome != .notDeleted else { return }

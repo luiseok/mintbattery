@@ -84,6 +84,17 @@ private struct Failed: Error {}
         #expect(new.id != old.id)
     }
 
+    @Test func aDeletedDeviceIsGoneEvenIfTheListCannotBeRead() async throws {
+        let (devices, before) = try await list { [store] in
+            try store.deleteDevice(id: $0)
+            try store.close()
+        }
+        let phone = try #require(before.first { !$0.isThisMac })
+        await devices.delete(phone)
+        #expect(devices.query.state == .failed)
+        #expect(devices.loaded == before.filter { $0 != phone })
+    }
+
     @Test func failedDeletionIsTold() async throws {
         let (devices, before) = try await list { _ in throw Failed() }
         let revision = mac.historyRevision
