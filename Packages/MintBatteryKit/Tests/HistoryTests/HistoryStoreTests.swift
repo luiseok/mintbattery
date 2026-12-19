@@ -379,6 +379,23 @@ struct HistoryStoreTests {
         #expect(try store.recordBattery(Sample.battery(), of: Sample.mac(), at: after(60)))
     }
 
+    /// The days before do not count, nor do other devices.
+    @Test func atMostFiftyRecordsADayPerDevice() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        let phone = DeviceIdentity(kind: .iphone, serial: "TESTDEVICE02", hardwareModel: "iPhone16,1", osVersion: "26.1")
+        func record(_ numbers: Range<Int>, of device: DeviceIdentity, at date: Date) throws -> Int {
+            try numbers.count { number in
+                try store.recordBattery(
+                    Sample.battery { $0.cycleCount = number }, of: device, at: date.addingTimeInterval(Double(number)))
+            }
+        }
+        #expect(try record(0..<60, of: phone, at: start) == 50)
+        #expect(try record(0..<60, of: Sample.mac(), at: start) == 50)
+        #expect(try record(100..<160, of: phone, at: after(day)) == 50)
+        // Nor does setting the clock back make room.
+        #expect(try record(200..<210, of: phone, at: after(day / 2)) == 0)
+    }
+
     @Test func roundingStoredTimesDoesNotDelayTheDailyRecord() throws {
         let store = try HistoryStore.inMemory(appVersion: "1.0.0")
         // Stored as .001, less than a day before the second call's unrounded time.
@@ -643,7 +660,7 @@ struct HistoryStoreTests {
             // The serial number of the battery is stored twice: the raw values have it too.
             let reading = try #require(
                 BatteryReading(macProperties: ["Serial": "\(name)\(index)\(padding)", "CycleCount": index]))
-            try store.recordBattery(reading, of: Sample.mac(serial: "\(name)\(device)"), at: after(Double(index * 7_919 % 5_000)))
+            try store.recordBattery(reading, of: Sample.mac(serial: "\(name)\(device)"), at: after(Double(index * 7_919 % 5_000) * 200))
         }
         // SQLite puts what does not fit in a page on pages of its own.
         for index in 0..<3 {

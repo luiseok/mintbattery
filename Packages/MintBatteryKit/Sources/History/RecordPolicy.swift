@@ -9,6 +9,8 @@ struct LastKnownBattery {
     var osHealthPercent: Int?
     var osCondition: BatteryCondition?
     var batterySerial: String?
+    /// How many rows the device has within a day of the new reading, before and after it.
+    var recordsWithinADay = 0
 }
 
 struct LastKnownStorage {
@@ -16,10 +18,13 @@ struct LastKnownStorage {
     var percentageUsed: Int
 }
 
-/// Decides when a reading becomes a permanent record: the first one, a change, or once a day.
+/// Decides when a reading becomes a permanent record: the first one, a change, or once a day. A
+/// device gets at most 50 battery records a day.
 /// `last` is what was recorded last, whatever its time.
 enum RecordPolicy {
     static let interval: TimeInterval = 86_400
+    /// Values come from the device. One that keeps changing them must not fill the disk.
+    static let maxRecordsWithinADay = 50
 
     /// Capacity in mAh fluctuates on every read, so it is not a reason to record. A reading
     /// without any value is never recorded: it would only put off the next daily record.
@@ -28,6 +33,7 @@ enum RecordPolicy {
                 || new.fullChargeCapacityMAh != nil
                 || new.nominalCapacityMAh != nil || new.designCapacityMAh != nil else { return false }
         guard let last else { return true }
+        guard last.recordsWithinADay < maxRecordsWithinADay else { return false }
         return isChange(new.cycleCount, from: last.cycleCount)
             || isChange(new.osHealthPercent, from: last.osHealthPercent)
             || isChange(new.osCondition, from: last.osCondition)

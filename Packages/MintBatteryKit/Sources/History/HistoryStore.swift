@@ -55,7 +55,8 @@ public final class HistoryStore: Sendable {
             kind: m.deviceKind, serial: m.deviceSerial, hardwareModel: m.hardwareModel ?? "", osVersion: m.osVersion)
         return try database.write { db in
             guard let deviceID = try Self.saveDevice(device, at: m.measuredAt, in: db) else { return false }
-            let last = try Self.lastKnownBattery(deviceID: deviceID, in: db)
+            var last = try Self.lastKnownBattery(deviceID: deviceID, in: db)
+            last?.recordsWithinADay = try Self.recordsWithinADay(of: m.measuredAt, deviceID: deviceID, in: db)
             guard RecordPolicy.shouldRecord(m, last: last) else { return false }
             try db.execute(
                 sql: """
@@ -178,6 +179,18 @@ public final class HistoryStore: Sendable {
                 osCondition: (row["os_condition"] as String?).flatMap(BatteryCondition.init(rawValue:)),
                 batterySerial: row["battery_serial"])
         }
+    }
+
+    private static func recordsWithinADay(of date: Date, deviceID: String, in db: Database) throws -> Int {
+        try Int.fetchOne(
+            db,
+            sql: """
+                SELECT count(*) FROM battery_measurements
+                WHERE device_id = :device AND measured_at > :date - :day AND measured_at < :date + :day
+                """,
+            arguments: [
+                "device": deviceID, "date": date.unixMilliseconds, "day": Int64(RecordPolicy.interval * 1_000),
+            ]) ?? 0
     }
 
     /// The `seq` of the first row that surely describes the battery now in the device: the

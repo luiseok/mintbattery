@@ -95,6 +95,15 @@ struct RecordPolicyTests {
         }
     }
 
+    /// A device that reports another value every time cannot fill the disk.
+    @Test func atMostFiftyRecordsADay() throws {
+        var last = last
+        last.recordsWithinADay = 49
+        #expect(try records(after: 60, last: last) { $0.cycleCount = 110 })
+        last.recordsWithinADay = 50
+        #expect(try !records(after: 60, last: last) { $0.cycleCount = 110 })
+    }
+
     @Test func storageWearChangeRecords() {
         func records(_ reading: StorageReading, after seconds: TimeInterval) -> Bool {
             RecordPolicy.shouldRecord(
