@@ -23,7 +23,9 @@ public struct BatteryReading: Equatable, Sendable {
     public var estimatedHealthPercent: Double? {
         guard let full = fullChargeCapacityMAh, full > 0,
               let design = designCapacityMAh, design > 0 else { return nil }
-        return Double(full) / Double(design) * 100
+        let percent = Double(full) / Double(design) * 100
+        // A new battery can exceed its design capacity; far beyond that is a bad read.
+        return percent <= 150 ? percent : nil
     }
 
     public init?(macProperties: [String: Any]) {
@@ -53,48 +55,71 @@ public struct BatteryReading: Equatable, Sendable {
         source: MeasurementSource, containers: [[String: Any]?], healthContainers: [[String: Any]?],
         fullChargeSources: [([String: Any]?, [String])], power: [String: Any]
     ) {
+        // `containers` is ordered by precedence; the first entry is the top level.
         let all = containers.compactMap { $0 }
+        if Self.bool(power["BatteryInstalled"]) == false { return nil }
 
-        func value(_ key: String, signed: Bool = false) -> Int? {
-            all.lazy.compactMap { Self.integer($0[key], signed: signed) }.first
+        func integer(_ key: String, signed: Bool = false, where isValid: (Int) -> Bool = { _ in true }) -> Int? {
+            all.lazy.compactMap { Self.integer($0[key], signed: signed) }.first(where: isValid)
         }
-        func positive(_ key: String) -> Int? {
-            all.lazy.compactMap { Self.integer($0[key], signed: false) }.first { $0 > 0 }
+        func flag(_ key: String) -> Bool? {
+            all.lazy.compactMap { Self.bool($0[key]) }.first
         }
 
         self.source = source
-        designCapacityMAh = positive("DesignCapacity")
-        nominalCapacityMAh = positive("NominalChargeCapacity")
+        designCapacityMAh = integer("DesignCapacity", where: Self.isCapacity)
+        nominalCapacityMAh = integer("NominalChargeCapacity", where: Self.isCapacity)
         fullChargeCapacityMAh = fullChargeSources.lazy
             .flatMap { dict, keys in keys.lazy.compactMap { Self.integer(dict?[$0], signed: false) } }
-            .first { $0 > 0 }
-        cycleCount = value("CycleCount")
-        voltageMV = value("Voltage")
-        amperageMA = value("Amperage", signed: true)
-        chargePercent = value("CurrentCapacity").flatMap { (0...100).contains($0) ? $0 : nil }
-        batterySerial = all.lazy.compactMap { $0["Serial"] as? String }.first
+            .first(where: Self.isCapacity)
+        cycleCount = integer("CycleCount") { $0 != Self.invalidRead }
+        voltageMV = integer("Voltage") { $0 > 0 && $0 != Self.invalidRead }
+        amperageMA = integer("Amperage", signed: true)
+        chargePercent = all.lazy.compactMap(Self.chargePercent).first
+        batterySerial = all.lazy
+            .compactMap { $0["Serial"] as? String }
+            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         osHealthPercent = healthContainers.lazy
             .compactMap { ($0?["LifetimeData"] as? [String: Any])?["NccpFiltered"] }
             .compactMap { Self.integer($0, signed: false) }
-            .first { (0...100).contains($0) }
+            .first { (1...100).contains($0) }
 
-        let charging = power["IsCharging"] as? Bool
-        let external = power["ExternalConnected"] as? Bool
-        let fully = power["FullyCharged"] as? Bool
-        if charging == nil && external == nil && fully == nil {
-            powerState = nil
-        } else if external == true && fully == true {
+        let charging = flag("IsCharging")
+        let external = flag("ExternalConnected")
+        let fully = flag("FullyCharged")
+        if external == true && fully == true {
             powerState = .full
         } else if charging == true {
             powerState = .charging
         } else if external == true {
             powerState = .pluggedNotCharging
-        } else {
+        } else if external == false {
             powerState = .onBattery
+        } else {
+            powerState = nil
         }
 
         guard designCapacityMAh != nil || nominalCapacityMAh != nil || fullChargeCapacityMAh != nil
-                || chargePercent != nil || cycleCount != nil else { return nil }
+                || chargePercent != nil || cycleCount != nil || osHealthPercent != nil else { return nil }
+    }
+
+    /// The firmware reports 0xFFFF when a read failed.
+    private static let invalidRead = 0xFFFF
+
+    private static func isCapacity(_ value: Int) -> Bool { value > 0 && value != invalidRead }
+
+    /// `CurrentCapacity` is a percent when `MaxCapacity` is 100 or absent, and a raw
+    /// value relative to `MaxCapacity` otherwise. Unusable values are nil so the
+    /// lookup moves on to the next container.
+    private static func chargePercent(in dict: [String: Any]) -> Int? {
+        guard let current = integer(dict["CurrentCapacity"], signed: false) else { return nil }
+        let percent: Int
+        if let max = integer(dict["MaxCapacity"], signed: false), max > 0, max != 100 {
+            percent = Int((Double(current) / Double(max) * 100).rounded())
+        } else {
+            percent = current
+        }
+        return (0...100).contains(percent) ? percent : nil
     }
 
     /// IORegistry integers can arrive as unsigned 64-bit two's complement, so signed
@@ -105,5 +130,15 @@ public struct BatteryReading: Equatable, Sendable {
               CFNumberIsFloatType(number) == false else { return nil }
         let value = Int(truncatingIfNeeded: number.int64Value)
         return value < 0 && !signed ? nil : value
+    }
+
+    /// A real boolean, or the number 0 or 1 (macOS 27.3 stores some flags that way).
+    private static func bool(_ raw: Any?) -> Bool? {
+        if let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue }
+        switch integer(raw, signed: false) {
+        case 0: return false
+        case 1: return true
+        default: return nil
+        }
     }
 }
