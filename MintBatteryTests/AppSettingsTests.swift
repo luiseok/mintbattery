@@ -49,12 +49,18 @@ final class TestDefaults {
     }
 
     @Test func licensesAreInTheApp() throws {
-        #expect(License.all.map(\.name) == ["GRDB"])
+        let names = ["GRDB", "libimobiledevice", "libimobiledevice-glue", "libplist", "jsmn", "time64", "libusbmuxd", "OpenSSL"]
+        #expect(License.all.map(\.name) == names)
         for license in License.all {
-            let text = try #require(license.text)
-            #expect(text.contains("Copyright (C)"))
-            #expect(text.contains("Permission is hereby granted"))
-            #expect(text.contains("WITHOUT WARRANTY OF ANY KIND"))
+            let text = try #require(license.text, "\(license.name)")
+            let parts =
+                switch license.name {
+                case "GRDB", "jsmn", "time64":
+                    ["Copyright (", "Permission is hereby granted", "WITHOUT WARRANTY OF ANY KIND"]
+                case "OpenSSL": ["Apache License", "Version 2.0", "END OF TERMS AND CONDITIONS"]
+                default: ["GNU LESSER GENERAL PUBLIC LICENSE", "Version 2.1", "END OF TERMS AND CONDITIONS"]
+                }
+            for part in parts { #expect(text.contains(part), "\(license.name)") }
         }
     }
 }
