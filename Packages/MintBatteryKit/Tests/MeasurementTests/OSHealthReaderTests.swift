@@ -55,7 +55,7 @@ struct OSHealthReaderTests {
 
     @Test func timesOut() async throws {
         let marker = "sleep 5.01"
-        defer { _ = try? Self.pgrep(marker, kill: true) }
+        defer { TestProcesses.kill(marker) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker)"], timeout: .milliseconds(200))
         let start = ContinuousClock.now
@@ -66,7 +66,7 @@ struct OSHealthReaderTests {
 
     @Test func limitHoldsWhenTerminationIsIgnored() async throws {
         let marker = "sleep 5.02"
-        defer { _ = try? Self.pgrep(marker, kill: true) }
+        defer { TestProcesses.kill(marker) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "trap '' TERM; \(marker); true"], timeout: .milliseconds(200))
         let start = ContinuousClock.now
@@ -77,7 +77,7 @@ struct OSHealthReaderTests {
 
     @Test func limitHoldsWhileADescendantKeepsStdoutOpen() async throws {
         let marker = "sleep 5.03"
-        defer { _ = try? Self.pgrep(marker, kill: true) }
+        defer { TestProcesses.kill(marker) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker) & wait"], timeout: .milliseconds(200))
         let start = ContinuousClock.now
@@ -88,7 +88,7 @@ struct OSHealthReaderTests {
 
     @Test func timeoutLeavesNoDescendantBehind() async throws {
         let marker = "sleep 5.04"
-        defer { _ = try? Self.pgrep(marker, kill: true) }
+        defer { TestProcesses.kill(marker) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker) & trap '' TERM; wait"], timeout: .milliseconds(300))
         #expect(await reader.readPercent() == nil)
@@ -97,7 +97,7 @@ struct OSHealthReaderTests {
 
     @Test func cancellationStopsTheProcess() async throws {
         let marker = "sleep 5.05"
-        defer { _ = try? Self.pgrep(marker, kill: true) }
+        defer { TestProcesses.kill(marker) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker)"], timeout: .seconds(20))
         let start = ContinuousClock.now
@@ -131,20 +131,9 @@ struct OSHealthReaderTests {
     /// Waits up to 2 seconds for no process matching `marker` to exist.
     private static func expectGone(_ marker: String) async throws {
         let deadline = ContinuousClock.now + .seconds(2)
-        while try pgrep(marker, kill: false), ContinuousClock.now < deadline {
+        while try TestProcesses.exists(marker), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }
-        #expect(try !pgrep(marker, kill: false), "left a process running: \(marker)")
-    }
-
-    /// Whether a process whose command line contains `pattern` exists; optionally kills it.
-    private static func pgrep(_ pattern: String, kill: Bool) throws -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: kill ? "/usr/bin/pkill" : "/usr/bin/pgrep")
-        process.arguments = ["-f", pattern]
-        process.standardOutput = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        return process.terminationStatus == 0
+        #expect(try !TestProcesses.exists(marker), "left a process running: \(marker)")
     }
 }
