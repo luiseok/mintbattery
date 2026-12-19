@@ -17,6 +17,8 @@ public struct HealthValue: Equatable, Sendable {
     public private(set) var identity: DeviceIdentity
     /// Nil on a Mac without a battery, or while the battery cannot be read.
     public private(set) var battery: BatteryReading?
+    /// Nil until the first read has finished, then whether the battery was ever read.
+    public private(set) var hasBattery: Bool?
     public private(set) var health: HealthValue?
     public private(set) var storage: StorageReading?
     /// Goes up whenever something was stored: the sign to query the history again.
@@ -131,6 +133,7 @@ public struct HealthValue: Equatable, Sendable {
 
         let reading = await Self.offMainActor { [batteryReader] in batteryReader.read() }
         battery = reading
+        hasBattery = hasBattery == true || reading != nil
         if let reading {
             noteChanges(in: reading)
             if let osHealth { health = osHealth }

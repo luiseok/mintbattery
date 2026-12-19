@@ -282,7 +282,9 @@ struct MacMonitorTests {
 
     @Test func macWithoutBattery() async throws {
         battery.value = nil
+        #expect(monitor.hasBattery == nil)          // not known before the first read
         await monitor.tick(now: start)
+        #expect(monitor.hasBattery == false)
         #expect(monitor.battery == nil && monitor.health == nil)
         #expect(osHealth.reads == 0)
         #expect(try sampleTimes().isEmpty)
@@ -296,11 +298,20 @@ struct MacMonitorTests {
         battery.value = nil
         await monitor.tick(now: after(60))
         #expect(monitor.battery == nil && monitor.health == nil)
+        #expect(monitor.hasBattery == true)         // unread, not missing
         #expect(try sampleTimes() == [0])
         battery.value = try Self.reading()
         await monitor.tick(now: after(65))
         #expect(monitor.health == osValue(92, at: start))
         #expect(osHealth.reads == 1)
+    }
+
+    @Test func batteryReadLateIsThere() async throws {
+        battery.value = nil
+        await monitor.tick(now: start)
+        battery.value = try Self.reading()
+        await monitor.tick(now: after(5))
+        #expect(monitor.hasBattery == true)
     }
 
     /// The stored value is shown while the OS is asked, which can take 10 seconds.
