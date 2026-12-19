@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-import Measurement
+@testable import Measurement
 import os
 import Testing
 @testable import History
@@ -172,8 +172,7 @@ struct MacMonitorTests {
         let row = try #require(try batteryRows().last)
         #expect(row.measuredAt == after(day))
         #expect(row.osHealthPercent == nil && row.osCondition == nil && row.osReportedAt == nil)
-        // The text that could not be used is of the failed read, not of the one before.
-        #expect(row.rawValues.hasSuffix(#""system_profiler":"read 3"}"#))
+        #expect(!row.rawValues.contains("system_profiler"))
         #expect(monitor.health == osValue(92, at: start))
     }
 
@@ -363,6 +362,23 @@ struct MacMonitorTests {
         try store.close()
         await monitor.tick(now: after(hour + 5))
         #expect(monitor.health == osValue(92, at: start))
+    }
+
+    /// Not the time of the record, which can be up to an hour later.
+    @Test func relaunchShowsWhenTheOSReportedTheHealth() async throws {
+        battery.value = try Self.reading(cycles: nil)
+        osHealth.value = nil
+        osHealth.condition = nil
+        await monitor.tick(now: start)
+        osHealth.value = 92
+        await monitor.tick(now: after(60))
+        battery.value = try Self.reading()          // recorded, but no reason to ask the OS
+        await monitor.tick(now: after(120))
+        #expect(try batteryRows().map(\.measuredAt) == [0, 60, 120].map(after))
+        osHealth.value = nil
+        let monitor = relaunched()
+        await monitor.tick(now: after(hour))
+        #expect(monitor.health == osValue(92, at: after(60)))
     }
 
     @Test func estimateOnlyWhenOSValueWasNeverSeen() async throws {

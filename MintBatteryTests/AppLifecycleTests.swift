@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import Measurement
+@testable import Measurement
 import ServiceManagement
 import Testing
 @testable import MintBattery

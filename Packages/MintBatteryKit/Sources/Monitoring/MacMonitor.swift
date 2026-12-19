@@ -233,7 +233,7 @@ public struct HealthValue: Equatable, Sendable {
         }
         guard case .success(let known) = lookup else { return }
         if let known {
-            health = HealthValue(percent: Double(known.percent), origin: .os, checkedAt: known.measuredAt)
+            health = HealthValue(percent: Double(known.percent), origin: .os, checkedAt: known.reportedAt)
         } else if health?.origin == .os {
             health = nil
         }

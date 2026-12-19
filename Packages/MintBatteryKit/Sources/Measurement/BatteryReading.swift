@@ -7,18 +7,18 @@ public enum PowerState: Sendable { case charging, full, pluggedNotCharging, onBa
 /// What one read of a battery gave. A value that could not be read is `nil`, never 0.
 public struct BatteryReading: Equatable, Sendable {
     public let source: MeasurementSource
-    public var batterySerial: String?
-    public var cycleCount: Int?
-    public var osHealthPercent: Int?
-    public var osCondition: BatteryCondition?   // Mac only; read from system_profiler, not from the device
-    public var fullChargeCapacityMAh: Int?   // AppleRawMaxCapacity
-    public var nominalCapacityMAh: Int?
-    public var designCapacityMAh: Int?
-    public var chargePercent: Int?
-    public var voltageMV: Int?
-    public var amperageMA: Int?
-    public var powerState: PowerState?       // nil when the state cannot be determined
-    /// When the OS values were read, if that was not together with the rest.
+    public internal(set) var batterySerial: String?
+    public internal(set) var cycleCount: Int?
+    public internal(set) var osHealthPercent: Int?
+    public internal(set) var osCondition: BatteryCondition?   // Mac only; from system_profiler
+    public internal(set) var fullChargeCapacityMAh: Int?       // AppleRawMaxCapacity
+    public internal(set) var nominalCapacityMAh: Int?
+    public internal(set) var designCapacityMAh: Int?
+    public internal(set) var chargePercent: Int?
+    public internal(set) var voltageMV: Int?
+    public internal(set) var amperageMA: Int?
+    public internal(set) var powerState: PowerState?           // nil when the state cannot be determined
+    /// When the OS values, or the texts that gave none, were read. Nil if together with the rest.
     private(set) var osReportedAt: Date?
     /// What the values above were made of, by the dictionary it was read from.
     var raw: [String: RawValue]
@@ -49,7 +49,7 @@ public struct BatteryReading: Equatable, Sendable {
     public mutating func add(_ os: OSHealthValues, readAt: Date) {
         osHealthPercent = os.percent
         osCondition = os.condition
-        osReportedAt = readAt
+        osReportedAt = os == OSHealthValues() ? nil : readAt
         raw["system_profiler"] = os.raw
     }
 

@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-import Measurement
+@testable import Measurement
 import Testing
 @testable import History
 

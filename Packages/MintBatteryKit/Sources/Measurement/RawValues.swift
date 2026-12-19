@@ -8,7 +8,7 @@ enum RawValue: Equatable, Sendable {
     case unsigned(UInt64)                   // beyond Int64
     case boolean(Bool)
     case text(String)
-    case group([String: RawValue])
+    case group([String: RawValue], forLater: [String: RawValue] = [:])
 
     /// Nil for anything else, also for a dictionary: only `RawKeys` says what is kept of one.
     /// Text comes from the device, which may send anything, so a long one is not kept either.
@@ -33,8 +33,9 @@ enum RawValue: Equatable, Sendable {
         }
     }
 
+    /// A value for later is not found: the interpretation must not use it.
     subscript(key: String) -> RawValue? {
-        if case .group(let values) = self { values[key] } else { nil }
+        if case .group(let values, _) = self { values[key] } else { nil }
     }
 
     var text: String? {
@@ -72,7 +73,7 @@ extension RawValue: Encodable {
         case .unsigned(let value): try container.encode(value)
         case .boolean(let value): try container.encode(value)
         case .text(let value): try container.encode(value)
-        case .group(let values): try container.encode(values)
+        case .group(let values, let forLater): try container.encode(values.merging(forLater) { used, _ in used })
         }
     }
 
@@ -88,30 +89,61 @@ extension RawValue: Encodable {
 /// What is kept of a dictionary: the values of some keys, and groups inside it. Anything else,
 /// such as the name of a device, is dropped.
 struct RawKeys: Sendable {
-    var values: Set<String>
+    /// The interpretation looks at these and `texts`, and gets nothing else. So it cannot use a
+    /// value that is not kept.
+    var numbers: Set<String> = []
+    var texts: Set<String> = []
+    /// Numbers that nothing uses yet. They are kept because a battery cannot be asked again
+    /// about the past.
+    var forLater: Set<String> = []
     var groups: [String: RawKeys] = [:]
 
     func pick(from properties: [String: Any]) -> RawValue {
-        var kept: [String: RawValue] = [:]
-        for key in values { kept[key] = RawValue(properties[key]) }
+        func number(_ key: String) -> (String, RawValue)? {
+            guard let value = RawValue(properties[key]), value.text == nil else { return nil }
+            return (key, value)
+        }
+        var kept = Dictionary(uniqueKeysWithValues: numbers.compactMap(number))
+        for key in texts { kept[key] = RawValue(properties[key]) }
         for (key, inner) in groups { kept[key] = (properties[key] as? [String: Any]).map(inner.pick) }
-        return .group(kept)
+        return .group(kept, forLater: Dictionary(uniqueKeysWithValues: forLater.compactMap(number)))
     }
 }
 
-/// The keys that the interpretation looks at. It gets nothing but these, so it cannot use a
-/// value that is not kept.
 extension RawKeys {
     private static let shared: Set<String> = [
         "Amperage", "AppleRawMaxCapacity", "CurrentCapacity", "CycleCount", "DesignCapacity", "ExternalConnected",
-        "FullyCharged", "IsCharging", "MaxCapacity", "NominalChargeCapacity", "Serial", "Voltage",
+        "FullyCharged", "IsCharging", "MaxCapacity", "NominalChargeCapacity", "Voltage",
     ]
-    /// A top-level FullChargeCapacity can be a percentage on iPads, so that key is only read here.
-    private static let iosBatteryData = RawKeys(
-        values: shared.union(["FullChargeCapacity"]), groups: ["LifetimeData": RawKeys(values: ["NccpFiltered"])])
+    private static let sharedForLater: Set<String> = [
+        "AbsoluteCapacity", "AppleRawBatteryVoltage", "AppleRawCurrentCapacity", "BatteryHealthMetric",
+        "DesignCycleCount9C", "InstantAmperage", "ManufactureDate", "MaximumCapacityPercent",
+        "PermanentFailureStatus", "RemainingCapacity", "Temperature", "TrueRemainingCapacity", "UpdateTime",
+        "VirtualTemperature",
+    ]
+    private static let lifetimeForLater: Set<String> = [
+        "AverageTemperature", "CycleCountLastQmax", "MaximumTemperature", "MinimumTemperature", "TotalOperatingTime",
+    ]
 
-    static let mac = RawKeys(
-        values: shared.union(["BatteryInstalled"]), groups: ["BatteryData": RawKeys(values: shared)])
-    static let ios = RawKeys(values: shared.union(["BatteryInstalled"]), groups: ["BatteryData": iosBatteryData])
-    static let pack = RawKeys(values: shared, groups: ["BatteryData": iosBatteryData])
+    private static func battery(
+        _ numbers: Set<String> = [], forLater: Set<String> = [], groups: [String: RawKeys]
+    ) -> RawKeys {
+        RawKeys(
+            numbers: shared.union(numbers), texts: ["Serial"], forLater: sharedForLater.union(forLater), groups: groups)
+    }
+
+    static let mac = battery(["BatteryInstalled"], forLater: ["FullChargeCapacity"], groups: [
+        "BatteryData": battery(forLater: ["FullChargeCapacity"], groups: [
+            "LifetimeData": RawKeys(forLater: lifetimeForLater.union(["NccpFiltered"])),
+        ]),
+    ])
+    /// At the top level of iPads FullChargeCapacity can be a percentage, so there it is not a capacity.
+    static let ios = battery(["BatteryInstalled"], forLater: ["FullChargeCapacity"], groups: iosBatteryData)
+    static let pack = battery(forLater: ["FullChargeCapacity"], groups: iosBatteryData)
+
+    private static let iosBatteryData = [
+        "BatteryData": battery(["FullChargeCapacity"], groups: [
+            "LifetimeData": RawKeys(numbers: ["NccpFiltered"], forLater: lifetimeForLater),
+        ]),
+    ]
 }

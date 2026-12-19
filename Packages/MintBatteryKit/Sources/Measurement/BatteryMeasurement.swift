@@ -30,7 +30,8 @@ public struct BatteryMeasurement: Identifiable, Equatable, Sendable {
     public let cycleCount: Int?
     public let osHealthPercent: Int?
     public let osCondition: BatteryCondition?
-    /// When the two OS values were read, which can be earlier than the rest. Nil without them.
+    /// When the two OS values were read, or texts that gave neither. Can be earlier than
+    /// `measuredAt`, and even later if the clock was set back in between. Nil if nothing was read.
     public let osReportedAt: Date?
     public let fullChargeCapacityMAh: Int?
     public let nominalCapacityMAh: Int?
@@ -88,7 +89,7 @@ extension BatteryMeasurement {
             osVersion: DeviceText.osVersion(device.osVersion), source: reading.source,
             batterySerial: DeviceText.serial(reading.batterySerial), cycleCount: reading.cycleCount,
             osHealthPercent: reading.osHealthPercent, osCondition: reading.osCondition,
-            osReportedAt: hasOSValue ? (reading.osReportedAt ?? date).inWholeMilliseconds : nil,
+            osReportedAt: (reading.osReportedAt ?? (hasOSValue ? date : nil))?.inWholeMilliseconds,
             fullChargeCapacityMAh: reading.fullChargeCapacityMAh, nominalCapacityMAh: reading.nominalCapacityMAh,
             designCapacityMAh: reading.designCapacityMAh, rawValues: RawValue.group(reading.raw).json,
             appVersion: app.version, appBuild: app.build)

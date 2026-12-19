@@ -52,7 +52,18 @@ struct BatteryMeasurementTests {
     @Test func withoutAnOSValueThereIsNoTimeOfIt() throws {
         #expect(try measurement()?.osReportedAt == nil)
         #expect(try measurement { $0.add(OSHealthValues(), readAt: start) }?.osReportedAt == nil)
-        #expect(try measurement { $0.add(OSHealthValues(condition: .normal), readAt: start) }?.osReportedAt == start)
+        #expect(try measurement { $0.add(systemProfiler("", ""), readAt: start) }?.osReportedAt == start)
+        #expect(try measurement { $0.add(systemProfiler("92%", "?"), readAt: start) }?.osReportedAt == start)
+    }
+
+    /// As it may become after a change by Apple: the text is kept, so its time is too.
+    @Test func aTextThatMeansNothingKeepsItsTime() throws {
+        let earlier = start.addingTimeInterval(-60)
+        let m = try #require(try measurement { $0.add(systemProfiler("ninety", "fine"), readAt: earlier) })
+        #expect(m.osHealthPercent == nil && m.osCondition == nil && m.osReportedAt == earlier)
+        // Too long to be kept, so there is nothing that has a time.
+        let long = String(repeating: "9", count: 65)
+        #expect(try measurement { $0.add(systemProfiler(long, long), readAt: earlier) }?.osReportedAt == nil)
     }
 
     @Test func timesAreWholeMilliseconds() throws {
@@ -132,16 +143,18 @@ struct RawValueTests {
         let unwanted: [String: Any] = [
             "DeviceName": "TESTNAME", "Serial": name, "Voltage": [name], "Amperage": 1.5, "MaxCapacity": Date(),
             "DesignCapacity": Data([1]), "IsCharging": NSNull(), "pack": name, "system_profiler": name,
+            "NominalChargeCapacity": "TESTNAME", "FullyCharged": "1", "Temperature": "TESTNAME", "UpdateTime": Date(),
+            "ManufactureDate": 1.5, "VirtualTemperature": name,
         ]
-        // The top level of an iPad can have a percentage under this key, and a Mac has no such health.
-        let top = unwanted.merging(["FullChargeCapacity": 100, "LifetimeData": ["NccpFiltered": 91]]) { $1 }
-        let data = top.merging(["LifetimeData": ["NccpFiltered": 91, "DeviceName": "TESTNAME"]]) { $1 }
+        let top = unwanted.merging(["LifetimeData": ["NccpFiltered": 91]]) { $1 }   // not where it belongs
+        let lifetime: [String: Any] = ["NccpFiltered": 91, "DeviceName": "TESTNAME", "MaximumTemperature": "TESTNAME"]
+        let data = unwanted.merging(["LifetimeData": lifetime]) { $1 }
         let properties = top.merging(["CycleCount": 1, "BatteryData": data]) { $1 }
 
-        #expect(try rawValues(BatteryReading(macProperties: properties)) == #"{"battery":{"BatteryData":{},"CycleCount":1}}"#)
-        let phone = #"{"BatteryData":{"FullChargeCapacity":100,"LifetimeData":{"NccpFiltered":91}},"CycleCount":1}"#
+        let kept = #"{"BatteryData":{"LifetimeData":{"NccpFiltered":91}},"CycleCount":1}"#
+        #expect(try rawValues(BatteryReading(macProperties: properties)) == #"{"battery":\#(kept)}"#)
         #expect(try rawValues(BatteryReading(iosProperties: properties, pack: properties))
-            == #"{"battery":\#(phone),"pack":\#(phone)}"#)
+            == #"{"battery":\#(kept),"pack":\#(kept)}"#)
     }
 
     /// A long text is neither kept nor used, so that no device can fill the disk.
@@ -157,7 +170,7 @@ struct RawValueTests {
 
         var long = try #require(reading("TESTBATTERY01"))
         long.add(systemProfiler("92%" + String(repeating: " ", count: 100), "Good"), readAt: start)
-        #expect(long.osHealthPercent == 92)
+        #expect(long.osHealthPercent == nil && long.osCondition == .normal)
         #expect(try rawValues(long).contains(#""system_profiler":{"sppower_battery_health":"Good"}"#))
     }
 
@@ -194,9 +207,9 @@ struct RawValueTests {
         #expect(Set(texts).count == 1)
     }
 
-    /// The interpretation sees only what is kept. This is the other direction: every key that is
-    /// kept can change the result.
-    @Test func everyKeptKeyCounts() throws {
+    /// The interpretation sees nothing else. This is the other direction: every key that counts
+    /// can change the result.
+    @Test func everyInterpretedKeyCounts() throws {
         // Enough for a reading, and what some keys need to count at all.
         let base: [String: Any] = ["CurrentCapacity": 50, "ExternalConnected": true]
         let values: [String: Any] = [
@@ -207,7 +220,7 @@ struct RawValueTests {
         ]
         func check(_ keys: RawKeys, _ read: ([String: Any]) -> BatteryReading?) throws {
             let before = read(base)
-            for key in keys.values {
+            for key in keys.numbers.union(keys.texts) {
                 let value = try #require(values[key], "\(key)")
                 var after = read(base.merging([key: value]) { $1 })
                 after?.raw = before?.raw ?? [:]
@@ -218,5 +231,65 @@ struct RawValueTests {
         try check(.mac) { BatteryReading(macProperties: $0) }
         try check(.ios) { BatteryReading(iosProperties: $0, pack: nil) }
         try check(.pack) { BatteryReading(iosProperties: [:], pack: $0) }
+    }
+
+    /// What has no use yet is kept where it was, and changes nothing.
+    @Test func keysForLaterAreKeptButDoNotCount() throws {
+        func check(_ keys: RawKeys, _ read: ([String: Any]) -> BatteryReading?) throws {
+            let before = try #require(read([:]))
+            for key in keys.forLater {
+                var after = try #require(read([key: 91]))
+                #expect(try rawValues(after).contains(#""\#(key)":91"#), "\(key)")
+                after.raw = before.raw
+                #expect(after == before, "\(key)")
+            }
+            for (name, inner) in keys.groups { try check(inner) { read([name: $0]) } }
+        }
+        func withCycles(_ properties: [String: Any]) -> [String: Any] { properties.merging(["CycleCount": 1]) { $1 } }
+        try check(.mac) { BatteryReading(macProperties: withCycles($0)) }
+        try check(.ios) { BatteryReading(iosProperties: withCycles($0), pack: nil) }
+        try check(.pack) { BatteryReading(iosProperties: ["CycleCount": 1], pack: $0) }
+    }
+
+    @Test func keysForLaterStayInTheirDictionary() throws {
+        let lifetime = ["AverageTemperature": 25, "CycleCountLastQmax": 8, "MaximumTemperature": 41, "MinimumTemperature": -3,
+                        "TotalOperatingTime": 9_000, "NccpFiltered": 91]
+        let mac = try #require(BatteryReading(macProperties: [
+            "CycleCount": 109, "Temperature": 3_021, "FullChargeCapacity": 100, "PermanentFailureStatus": false,
+            "BatteryData": ["Temperature": 3_022, "ManufactureDate": UInt64.max, "LifetimeData": lifetime],
+        ]))
+        #expect(mac.osHealthPercent == nil && mac.fullChargeCapacityMAh == nil)
+        #expect(try rawValues(mac) == #"{"battery":{"BatteryData":{"LifetimeData":{"AverageTemperature":25,"#
+            + #""CycleCountLastQmax":8,"MaximumTemperature":41,"MinimumTemperature":-3,"NccpFiltered":91,"#
+            + #""TotalOperatingTime":9000},"ManufactureDate":18446744073709551615,"Temperature":3022},"#
+            + #""CycleCount":109,"FullChargeCapacity":100,"PermanentFailureStatus":false,"Temperature":3021}}"#)
+    }
+
+    /// Bounds what a hostile device can make the app store with one record.
+    @Test func theLargestRawTextIsSmall() throws {
+        let number = Int64.min                                      // 20 characters, as many as UInt64.max
+        let text = String(repeating: "\u{1}", count: 64)            // each is written as \u0001
+        func filled(_ keys: RawKeys) -> [String: Any] {
+            var result: [String: Any] = [:]
+            for key in keys.numbers.union(keys.forLater) { result[key] = number }
+            for key in keys.texts { result[key] = text }
+            for (name, inner) in keys.groups { result[name] = filled(inner) }
+            return result
+        }
+        /// The same with text under every key.
+        func flooded(_ keys: RawKeys) -> [String: Any] {
+            var result = filled(keys).mapValues { $0 is [String: Any] ? $0 : text }
+            for (name, inner) in keys.groups { result[name] = flooded(inner) }
+            return result
+        }
+        // Something has to be usable, or there is no reading.
+        func usable(_ properties: [String: Any]) -> [String: Any] { properties.merging(["CycleCount": Int64.max]) { $1 } }
+        let phone = try rawValues(BatteryReading(iosProperties: usable(filled(.ios)), pack: filled(.pack))).utf8.count
+        var reading = try #require(BatteryReading(macProperties: usable(filled(.mac))))
+        reading.add(systemProfiler(text, text), readAt: start)
+        let mac = try rawValues(reading).utf8.count
+        #expect((4_000..<8_000).contains(phone) && (2_000..<phone).contains(mac), "\(phone) and \(mac) bytes")
+
+        #expect(try rawValues(BatteryReading(iosProperties: usable(flooded(.ios)), pack: flooded(.pack))).utf8.count < 2_000)
     }
 }

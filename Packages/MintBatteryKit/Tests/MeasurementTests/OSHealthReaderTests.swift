@@ -71,13 +71,21 @@ struct OSHealthReaderTests {
             raw["sppower_battery_health"] = text.map(RawValue.text)
             #expect(
                 SystemProfilerHealthReader.parse(json(capacity, condition: text))
-                    == OSHealthValues(percent: percent, condition: condition, raw: .group(raw)),
+                    == OSHealthValues(percent: percent, condition: condition, raw: raw.isEmpty ? nil : .group(raw)),
                 sourceLocation: sourceLocation)
         }
         expect(92, .normal, from: "92%", "Good")
         expect(nil, .normal, from: nil, "Good")
         expect(nil, .serviceRecommended, from: "garbage", "Fair")
         expect(92, nil, from: "92%", "???")
+        expect(nil, nil, from: nil, nil)
+    }
+
+    /// A value is never without the text that it was made of.
+    @Test func longTextCountsAsUnread() {
+        func text(_ count: Int) -> String { "92%" + String(repeating: " ", count: count - 3) }
+        #expect(percent(text(64)) == 92)
+        #expect(SystemProfilerHealthReader.parse(json(text(65))) == .init())
     }
 
     @Test func requestsAShorterHelperTimeLimit() {

@@ -66,7 +66,7 @@ extension FakeReader: OSHealthReading where Value == Int {
         let percent = read()
         let condition = self.condition
         await gate?.pass()
-        guard !Task.isCancelled else { return OSHealthValues() }
+        guard !Task.isCancelled, percent != nil || condition != nil else { return OSHealthValues() }
         return OSHealthValues(percent: percent, condition: condition, raw: .text("read \(reads)"))
     }
 }

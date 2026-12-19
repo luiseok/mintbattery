@@ -98,7 +98,8 @@ struct HistoryStoreTests {
         let fullPhone = try #require(BatteryReading(
             iosProperties: ["CycleCount": 200, "BatteryData": batteryData],
             pack: ["Serial": "TESTBATTERY02", "BatteryData": batteryData]))
-        let emptyMac = try #require(BatteryReading(macProperties: ["CycleCount": 0]))
+        var emptyMac = try #require(BatteryReading(macProperties: ["CycleCount": 0]))
+        emptyMac.add(OSHealthValues(percent: nil, condition: nil, raw: .text("unknown")), readAt: readAt)
         let emptyPhone = try #require(BatteryReading(iosProperties: ["CycleCount": 0xFFFF, "DesignCapacity": 1], pack: [:]))
 
         func identity(_ kind: DeviceKind, _ serial: String, model: String = "", os: String = "") -> DeviceIdentity {
@@ -128,7 +129,7 @@ struct HistoryStoreTests {
     }
 
     @Test(arguments: [
-        "raw_values = '{'", "schema_version = 0", "os_reported_at = NULL", "os_health_percent = NULL, os_condition = NULL",
+        "raw_values = '{'", "schema_version = 0", "os_reported_at = NULL", "os_reported_at = NULL, os_condition = NULL",
     ])
     func brokenMeasurementsAreRefused(change: String) throws {
         let store = try HistoryStore.inMemory(appVersion: "1.0.0")
@@ -197,7 +198,7 @@ struct HistoryStoreTests {
 
         let known = try #require(try store.lastKnownOSHealth(of: Sample.mac(serial: " TESTDEVICE01\n"), batterySerial: nil))
         #expect(known.percent == 92)
-        #expect(known.measuredAt == start)
+        #expect(known.reportedAt == start)
     }
 
     @Test func storageIsRecordedOnWearChangeOrDaily() throws {
@@ -273,7 +274,7 @@ struct HistoryStoreTests {
         }
         #expect(try store.recordBattery(unidentified, of: Sample.mac(), at: after(120)))
         let known = try #require(try store.lastKnownOSHealth(of: Sample.mac(), batterySerial: nil))
-        #expect(known.percent == 99 && known.measuredAt == after(120))
+        #expect(known.percent == 99 && known.reportedAt == after(120))
         #expect(try !store.recordBattery(unidentified, of: Sample.mac(), at: after(180)))
     }
 
@@ -288,7 +289,7 @@ struct HistoryStoreTests {
         #expect(try store.recordBattery(newUnread, of: Sample.mac(), at: after(60)))
         #expect(try store.recordBattery(new, of: Sample.mac(), at: after(120)))
         #expect(try !store.recordBattery(new, of: Sample.mac(), at: after(180)))
-        #expect(try store.lastKnownOSHealth(of: Sample.mac(), batterySerial: nil)?.measuredAt == after(120))
+        #expect(try store.lastKnownOSHealth(of: Sample.mac(), batterySerial: nil)?.reportedAt == after(120))
 
         // Putting the first battery back starts over too.
         var oldUnread = old
@@ -644,8 +645,16 @@ struct HistoryStoreTests {
                 BatteryReading(macProperties: ["Serial": "\(name)\(index)\(padding)", "CycleCount": index]))
             try store.recordBattery(reading, of: Sample.mac(serial: "\(name)\(device)"), at: after(Double(index * 7_919 % 5_000)))
         }
+        // SQLite puts what does not fit in a page on pages of its own.
+        for index in 0..<3 {
+            let large = try Sample.battery {
+                $0.cycleCount = index
+                $0.raw["pack"] = .text(String(repeating: "TESTGONE", count: 1_500))
+            }
+            try store.recordBattery(large, of: Sample.mac(serial: "TESTGONELARGE"), at: after(Double(index)))
+        }
         let deleted = try store.devices().filter { $0.serial.hasPrefix("TESTGONE") }
-        #expect(deleted.count == 2)
+        #expect(deleted.count == 3)
         for device in deleted {
             #expect(try Data(contentsOf: folder.database).range(of: Data(device.serial.utf8)) != nil)
         }

@@ -39,7 +39,7 @@ enum Schema {
             os_health_percent INTEGER CHECK (os_health_percent BETWEEN 1 AND 100),
             os_condition TEXT CHECK (os_condition IN ('normal', 'service_recommended')),
             os_reported_at INTEGER
-                CHECK ((os_reported_at IS NULL) = (os_health_percent IS NULL AND os_condition IS NULL)),
+                CHECK (os_reported_at IS NOT NULL OR (os_health_percent IS NULL AND os_condition IS NULL)),
             full_charge_capacity_mah INTEGER CHECK (full_charge_capacity_mah > 0),
             nominal_capacity_mah INTEGER CHECK (nominal_capacity_mah > 0),
             design_capacity_mah INTEGER CHECK (design_capacity_mah > 0),

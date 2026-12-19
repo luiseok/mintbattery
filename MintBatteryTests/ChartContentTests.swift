@@ -1,5 +1,5 @@
 import Foundation
-import Measurement
+@testable import Measurement
 import Monitoring
 import Testing
 @testable import History
