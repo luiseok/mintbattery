@@ -159,7 +159,9 @@ package libcrypto libcrypto
 package libssl libssl
 
 say "libplist $libplist_version"
-configure libplist --without-cython --without-tools --without-tests
+# A device could end the app with a string that contains U+0000, because of an assertion. None of the
+# assertions in libplist guards memory; look at them again for a new version.
+configure libplist --without-cython --without-tools --without-tests CPPFLAGS=-DNDEBUG
 make -j6 -C libcnary
 # Without the second library, which is for C++.
 install_library lib_LTLIBRARIES=libplist-2.0.la

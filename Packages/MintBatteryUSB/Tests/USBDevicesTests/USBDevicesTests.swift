@@ -273,6 +273,23 @@ struct FakeServiceTests {
         #expect(try await read(other).ok().battery?.cycleCount == 109)
     }
 
+    /// A binary property list can hold U+0000, at which a string ends for C. libplist has an
+    /// assertion against that, which would end the app. `QueryType` comes before any pairing.
+    @Test func stringsWithANullDoNotEndTheProcess() async throws {
+        func reply(_ value: [String: Any]) -> Data { FakeUSBService.frame(FakeUSBService.data(value, .binary)) }
+        let properties = battery.merging(["Unused": "\u{D55C}\0\u{AE00}"]) { $1 }
+        let success: [String: Any] = ["Status": "Success\0\u{D55C}", "Diagnostics": ["IORegistry": properties]]
+        for (step, answer) in [
+            ("QueryType", ["Request": "QueryType", "Type": "com.apple.mobile.lockdown\0\u{D55C}"]),
+            ("IORegistry AppleSmartBattery", success),
+            ("Goodbye", ["Status": "\0\u{D55C}"]),
+        ] as [(String, [String: Any])] {
+            var odd = device()
+            odd.raw = [step: reply(answer)]
+            #expect(try await read(odd).ok().battery?.cycleCount == 109, "\(step)")
+        }
+    }
+
     /// One megabyte is far more than a battery has to say.
     @Test func tooLongAnswersFail() async throws {
         var long = device()
