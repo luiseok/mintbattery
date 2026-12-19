@@ -20,7 +20,7 @@ private let identity = [
 ]
 
 struct AnswerTests {
-    private func result(_ answer: [String: Any]) -> USBReadResult { DeviceSession.result(of: FakeUSBService.xml(answer)) }
+    private func result(_ answer: [String: Any]) -> USBReadResult { DeviceSession.result(of: FakeUSBService.binary(answer)) }
 
     @Test func normal() throws {
         guard case .ok(let device, let reading?) = result(["Identity": identity, "Battery": battery]) else {
@@ -48,9 +48,9 @@ struct AnswerTests {
     }
 
     @Test func brokenAnswersFail() {
-        let whole = FakeUSBService.xml(["Identity": identity, "Battery": battery])
-        for xml in [Data(), whole.prefix(whole.count / 2), Data("<plist>".utf8), FakeUSBService.xml(["a", "b"])] {
-            #expect(DeviceSession.result(of: xml) == .failed)
+        let whole = FakeUSBService.binary(["Identity": identity, "Battery": battery])
+        for data in [Data(), whole.prefix(whole.count / 2), Data("bplist00".utf8), FakeUSBService.binary(["a", "b"])] {
+            #expect(DeviceSession.result(of: data) == .failed)
         }
         #expect(result(["Battery": battery]) == .failed)
         #expect(result(["Identity": "none"]) == .failed)
@@ -64,10 +64,11 @@ struct FakeServiceTests {
     private let service: FakeUSBService
 
     /// One for all tests, because the subscription to its events lasts as long as the process.
-    private static let shared = Result {
+    private static let shared: Result<FakeUSBService, any Error> = Result {
         _ = environmentAfterFirstCall
         let service = try FakeUSBService()
         setenv("USBMUXD_SOCKET_ADDRESS", "UNIX:\(service.path)", 1)
+        atexit { _ = try? unlink(FakeServiceTests.shared.get().path) }
         return service
     }
 
@@ -162,23 +163,50 @@ struct FakeServiceTests {
         }
     }
 
-    @Test(arguments: ["PasswordProtected", "InvalidHostID", "UserDeniedPairing", "PairingDialogResponsePending"])
-    func refusalsNeedTrust(error: String) async throws {
+    @Test(arguments: [
+        ("PasswordProtected", USBReadResult.needsTrust), ("InvalidHostID", .needsTrust),
+        ("PairingDialogResponsePending", .needsTrust), ("UserDeniedPairing", .deniedTrust),
+    ]) func refusals(error: String, result: USBReadResult) async throws {
         var locked = device()
-        locked.errors = ["StartSession": error]
-        #expect(try await read(locked) == .needsTrust)
         locked.errors = ["StartService": error]
-        #expect(try await read(locked) == .needsTrust)
+        #expect(try await read(locked) == result)
+        locked.errors = ["StartSession": error, "Pair": error]
+        locked.identity["DevicePublicKey"] = Data(Self.publicKey.utf8)
+        #expect(try await read(locked) == result)
     }
 
-    /// Without a record of an earlier pairing, the device shows its dialog.
-    @Test func anUnknownDeviceIsAskedForTrust() async throws {
+    /// Without a record of an earlier pairing, or with one that the device has forgotten, it shows
+    /// its dialog. Only a new pairing replaces the record.
+    @Test(arguments: [nil, FakeUSBService.xml(["HostID": "TESTHOST"])])
+    func aDeviceThatDoesNotKnowThisMacIsAskedForTrust(record: Data?) async throws {
         var new = device()
-        new.isPaired = false
+        new.record = record
+        new.trustedHost = nil
         new.identity["DevicePublicKey"] = Data(Self.publicKey.utf8)
-        #expect(try await read(new) == .needsTrust)
+        for (error, result) in [
+            ("PasswordProtected", USBReadResult.needsTrust), ("PairingDialogResponsePending", .needsTrust),
+            ("UserDeniedPairing", .deniedTrust), ("InvalidService", .failed),
+        ] {
+            new.errors = ["Pair": error]
+            service.reset()
+            #expect(try await read(new) == result)
+            #expect(service.requests.filter { $0 == "Pair" }.count == 1)
+            #expect(service.record("TESTUDID01") == record)
+        }
+        new.errors = [:]
+        service.reset()
+        #expect(cycles(try await read(new)) == 109)
         #expect(service.requests.filter { $0 == "Pair" }.count == 1)
-        #expect(!service.requests.contains("StartSession"))
+        let saved = try #require(service.record("TESTUDID01"))
+        #expect(saved != record)
+
+        // Known from now on.
+        new.record = saved
+        new.trustedHost = try #require(
+            (PropertyListSerialization.propertyList(from: saved, format: nil) as? [String: Any])?["HostID"] as? String)
+        service.reset()
+        #expect(cycles(try await read(new)) == 109)
+        #expect(!service.requests.contains("Pair"))
     }
 
     /// Made for this test. Its private half was thrown away.
@@ -224,10 +252,39 @@ struct FakeServiceTests {
         }
     }
 
+    /// Control characters and broken UTF-8, like half a character at the end of a name.
+    @Test(arguments: [[1], [0], [0xFF], [0xED, 0xA0, 0x80], [0xEA, 0xB0]] as [[UInt8]])
+    func oddCharactersAreNoProblem(odd: [UInt8]) async throws {
+        func reply(_ value: [String: Any]) -> Data {
+            var xml = FakeUSBService.xml(value)
+            if let place = xml.range(of: Data("@".utf8)) { xml.replaceSubrange(place, with: odd) }
+            return FakeUSBService.frame(xml)
+        }
+        var other = device()
+        other.raw["GetValue DeviceName"] = reply(["Request": "GetValue", "Value": "Test@"])
+        guard case .ok(let identity, let reading) = try await read(other) else {
+            Issue.record("not read")
+            return
+        }
+        #expect(identity.deviceName?.hasPrefix("Test") == true && reading?.cycleCount == 109)
+
+        other = device()
+        let properties = battery.merging(["Unused": "@"]) { $1 }
+        other.raw["IORegistry AppleSmartBattery"] = reply(["Status": "Success", "Diagnostics": ["IORegistry": properties]])
+        #expect(cycles(try await read(other)) == 109)
+    }
+
     /// One megabyte is far more than a battery has to say.
     @Test func tooLongAnswersFail() async throws {
         var long = device()
         long.registry["AppleSmartBattery"]?["Padding"] = String(repeating: "X", count: 1_100_000)
+        #expect(try await read(long) == .failed)
+
+        // A binary property list holds equal strings only once, so it can be short.
+        let repeated = battery.merging(["Padding": Array(repeating: String(repeating: "X", count: 1_000), count: 1_100)]) { $1 }
+        let short = FakeUSBService.binary(["Status": "Success", "Diagnostics": ["IORegistry": repeated]])
+        #expect(short.count < 10_000)
+        long.raw["IORegistry AppleSmartBattery"] = FakeUSBService.frame(short)
         #expect(try await read(long) == .failed)
     }
 

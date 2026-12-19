@@ -30,8 +30,9 @@ static idevice_subscription_context_t subscription = NULL;  // never freed
 static bool prepare(void) {
     pthread_mutex_lock(&lock);
     if (!prepared) {
-        // Whoever starts the app could send us to another server.
-        unsetenv("USBMUXD_SOCKET_ADDRESS");
+        // Whoever starts the app could send us to another server. Other threads may be reading the
+        // environment, so it is better to remove this at the start of `main`, as our app does.
+        if (getenv("USBMUXD_SOCKET_ADDRESS")) unsetenv("USBMUXD_SOCKET_ADDRESS");
         // A read that hangs may still be using OpenSSL when the app quits.
         OPENSSL_init_crypto(OPENSSL_INIT_NO_ATEXIT, NULL);
         char **udids = NULL;
@@ -108,12 +109,27 @@ static mb_usb_result_t result_of(lockdownd_error_t error) {
             return MB_USB_OK;
         case LOCKDOWN_E_PASSWORD_PROTECTED:
         case LOCKDOWN_E_PAIRING_DIALOG_RESPONSE_PENDING:
-        case LOCKDOWN_E_USER_DENIED_PAIRING:
         case LOCKDOWN_E_INVALID_HOST_ID:    // the device has forgotten this computer
             return MB_USB_NEEDS_TRUST;
+        case LOCKDOWN_E_USER_DENIED_PAIRING:
+            return MB_USB_TRUST_DENIED;
         default:
             return MB_USB_FAILED;
     }
+}
+
+// The library pairs only if this computer has no pair record. If it has one that the device has
+// forgotten, the device is asked here. The record is replaced only after the user agreed.
+static lockdownd_error_t begin_session(idevice_t handle, lockdownd_client_t *lockdown) {
+    lockdownd_error_t error = lockdownd_client_new_with_handshake(handle, lockdown, LABEL);
+    if (error != LOCKDOWN_E_INVALID_HOST_ID) return error;
+
+    lockdownd_client_t client = NULL;
+    error = lockdownd_client_new(handle, &client, LABEL);
+    if (error != LOCKDOWN_E_SUCCESS) return error;
+    error = lockdownd_pair(client, NULL);
+    lockdownd_client_free(client);
+    return error == LOCKDOWN_E_SUCCESS ? lockdownd_client_new_with_handshake(handle, lockdown, LABEL) : error;
 }
 
 static mb_usb_result_t read_identity(lockdownd_client_t lockdown, plist_t answer) {
@@ -163,7 +179,7 @@ static bool read_battery(diagnostics_relay_client_t diagnostics, plist_t answer)
 
 static mb_usb_result_t read_device(idevice_t handle, plist_t answer) {
     lockdownd_client_t lockdown = NULL;
-    mb_usb_result_t result = result_of(lockdownd_client_new_with_handshake(handle, &lockdown, LABEL));
+    mb_usb_result_t result = result_of(begin_session(handle, &lockdown));
     if (result != MB_USB_OK) return result;
 
     lockdownd_service_descriptor_t service = NULL;
@@ -184,19 +200,31 @@ static mb_usb_result_t read_device(idevice_t handle, plist_t answer) {
     return result;
 }
 
-mb_usb_result_t mb_usb_read(mb_usb_device_t *device, char **xml, size_t *length) {
-    *xml = NULL;
+// A binary property list holds equal strings only once, so its length can hide how much memory it
+// takes to read. As XML, everything is written out.
+static bool is_too_long(plist_t answer) {
+    char *xml = NULL;
+    uint32_t length = 0;
+    bool fits = plist_to_xml(answer, &xml, &length) == PLIST_ERR_SUCCESS && length <= MAX_LENGTH;
+    plist_mem_free(xml);
+    return !fits;
+}
+
+mb_usb_result_t mb_usb_read(mb_usb_device_t *device, char **data, size_t *length) {
+    *data = NULL;
     *length = 0;
     plist_t answer = plist_new_dict();
     mb_usb_result_t result = read_device(device->handle, answer);
+    if (result == MB_USB_OK && is_too_long(answer)) result = MB_USB_FAILED;
     if (result == MB_USB_OK) {
-        char *text = NULL;
-        uint32_t text_length = 0;
-        if (plist_to_xml(answer, &text, &text_length) == PLIST_ERR_SUCCESS && text && text_length <= MAX_LENGTH) {
-            *xml = text;
-            *length = text_length;
+        char *bytes = NULL;
+        uint32_t count = 0;
+        // Not XML, where a single string with broken UTF-8 would make everything unreadable.
+        if (plist_to_bin(answer, &bytes, &count) == PLIST_ERR_SUCCESS && bytes) {
+            *data = bytes;
+            *length = count;
         } else {
-            plist_mem_free(text);
+            plist_mem_free(bytes);
             result = MB_USB_FAILED;
         }
     }

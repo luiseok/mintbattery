@@ -13,7 +13,10 @@ final class FakeUSBService: Sendable {
         ]
         /// By the name of the entry.
         var registry: [String: [String: Any]] = [:]
-        var isPaired = true
+        /// The pair record that the Mac has.
+        var record: Data? = FakeUSBService.xml(["HostID": "TESTHOST"])
+        /// The only one with whom the device begins a session.
+        var trustedHost: String? = "TESTHOST"
         /// Errors that lockdown answers requests with.
         var errors: [String: String] = [:]
         /// Requests that get no answer. The connection stays open until the device is unplugged.
@@ -81,10 +84,6 @@ final class FakeUSBService: Sendable {
         announce(["MessageType": "Attached", "DeviceID": device.connection, "Properties": properties(udid, device)])
     }
 
-    func change(_ udid: String, _ change: @Sendable (inout Device) -> Void) {
-        state.withLock { if $0.devices[udid] != nil { change(&$0.devices[udid]!) } }
-    }
-
     /// Ends all connections to the device, as the real service does.
     func unplug(_ udid: String) {
         let device: Device? = state.withLock {
@@ -93,6 +92,9 @@ final class FakeUSBService: Sendable {
         }
         if let device { announce(["MessageType": "Detached", "DeviceID": device.connection]) }
     }
+
+    /// The pair record that the Mac has now.
+    func record(_ udid: String) -> Data? { state.withLock { $0.devices[udid]?.record } }
 
     /// What was asked of devices, in this order.
     var requests: [String] { state.withLock { $0.requests } }
@@ -124,11 +126,16 @@ final class FakeUSBService: Sendable {
                 state.withLock { $0.listeners.append(client) }
             case "ReadBUID": sendMessage(["BUID": "TESTBUID"], tag: tag, to: client)
             case "ReadPairRecord":
-                if let udid = request["PairRecordID"] as? String, devices[udid]?.isPaired == true {
-                    sendMessage(["PairRecordData": Self.xml(["HostID": "TESTHOST"])], tag: tag, to: client)
+                if let udid = request["PairRecordID"] as? String, let record = devices[udid]?.record {
+                    sendMessage(["PairRecordData": record], tag: tag, to: client)
                 } else {
                     sendMessage(["MessageType": "Result", "Number": 2], tag: tag, to: client)
                 }
+            case "SavePairRecord":
+                if let udid = request["PairRecordID"] as? String, let record = request["PairRecordData"] as? Data {
+                    state.withLock { $0.devices[udid]?.record = record }
+                }
+                sendMessage(["MessageType": "Result", "Number": 0], tag: tag, to: client)
             case "Connect":
                 guard let id = request["DeviceID"] as? Int, let port = request["PortNumber"] as? Int,
                       let udid = devices.first(where: { $0.value.connection == id })?.key else {
@@ -166,7 +173,10 @@ final class FakeUSBService: Sendable {
             case "QueryType": reply["Type"] = "com.apple.mobile.lockdown"
             case "GetValue":
                 if let value = device.identity[detail ?? ""] { reply["Value"] = value } else { reply["Error"] = "MissingValue" }
-            case "Pair": reply["Error"] = "PairingDialogResponsePending"
+            case "Pair":
+                let host = (request["PairRecord"] as? [String: Any])?["HostID"] as? String
+                state.withLock { $0.devices[udid]?.trustedHost = host }
+            case "StartSession" where request["HostID"] as? String != device.trustedHost: reply["Error"] = "InvalidHostID"
             case "StartSession":
                 reply["SessionID"] = "TESTSESSION"
                 reply["EnableSessionSSL"] = false
@@ -184,13 +194,15 @@ final class FakeUSBService: Sendable {
 
     // MARK: - Bytes
 
-    static func xml(_ value: Any) -> Data {
-        (try? PropertyListSerialization.data(fromPropertyList: value, format: .xml, options: 0)) ?? Data()
+    static func xml(_ value: Any) -> Data { data(value, .xml) }
+
+    static func binary(_ value: Any) -> Data { data(value, .binary) }
+
+    private static func data(_ value: Any, _ format: PropertyListSerialization.PropertyListFormat) -> Data {
+        (try? PropertyListSerialization.data(fromPropertyList: value, format: format, options: 0)) ?? Data()
     }
 
-    static func frame(_ data: Data, length: Int? = nil) -> Data {
-        withUnsafeBytes(of: UInt32(length ?? data.count).bigEndian) { Data($0) } + data
-    }
+    static func frame(_ data: Data) -> Data { withUnsafeBytes(of: UInt32(data.count).bigEndian) { Data($0) } + data }
 
     private func send(_ reply: [String: Any], to client: Int32) -> Bool {
         sendAll(Self.frame(Self.xml(reply)), to: client)

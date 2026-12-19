@@ -52,13 +52,14 @@ final class DeviceSession: USBSession {
         await queue.result { [self] in
             if device == nil, !isClosed { device = mb_usb_open(attachment.udid, attachment.connection) }
             guard let device else { return .failed }
-            var xml: UnsafeMutablePointer<CChar>?
+            var data: UnsafeMutablePointer<CChar>?
             var length = 0
-            switch mb_usb_read(device, &xml, &length) {
+            switch mb_usb_read(device, &data, &length) {
             case MB_USB_OK:
-                defer { mb_usb_free(xml) }
-                return Self.result(of: xml.map { Data(bytes: $0, count: length) } ?? Data())
+                defer { mb_usb_free(data) }
+                return Self.result(of: data.map { Data(bytes: $0, count: length) } ?? Data())
             case MB_USB_NEEDS_TRUST: return .needsTrust
+            case MB_USB_TRUST_DENIED: return .deniedTrust
             default: return .failed
             }
         }
@@ -73,8 +74,8 @@ final class DeviceSession: USBSession {
     }
 
     /// What `mb_usb_read` gave.
-    static func result(of xml: Data) -> USBReadResult {
-        guard let answer = try? PropertyListSerialization.propertyList(from: xml, format: nil) as? [String: Any],
+    static func result(of data: Data) -> USBReadResult {
+        guard let answer = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let identity = (answer["Identity"] as? [String: Any]).flatMap(DeviceIdentity.init(iosProperties:))
         else { return .failed }
         let battery = answer["Battery"] as? [String: Any]

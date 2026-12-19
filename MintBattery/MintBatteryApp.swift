@@ -3,6 +3,9 @@ import SwiftUI
 
 @main enum Main {
     static func main() {
+        // Whoever starts the app could send the USB libraries to another server. Removed here
+        // because no other thread can be reading the environment yet.
+        unsetenv("USBMUXD_SOCKET_ADDRESS")
         // Tests and previews run inside the app. They must not measure, nor touch the history,
         // the preferences or the menu bar, so they only get an event loop.
         if isTestOrPreview() { NSApplication.shared.run() } else { MintBatteryApp.main() }
