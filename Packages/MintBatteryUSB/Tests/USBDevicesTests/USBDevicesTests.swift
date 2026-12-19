@@ -57,6 +57,18 @@ struct AnswerTests {
         #expect(result(["Battery": battery]) == .failed)
         #expect(result(["Identity": "none"]) == .failed)
     }
+
+    /// Only a device that says what it is. Anything else may be an iPhone in trouble.
+    @Test(arguments: [
+        ("iPod9,1", USBReadResult.unsupported), ("AppleTV5,3", .unsupported), ("", .failed), (nil, .failed),
+    ] as [(String?, USBReadResult)]) func otherKindsOfDevicesAreNotSupported(type: String?, expected: USBReadResult) {
+        var other: [String: Any] = identity
+        other["ProductType"] = type
+        for version in ["26.1", nil] {
+            other["ProductVersion"] = version
+            #expect(result(["Identity": other, "Battery": battery]) == expected)
+        }
+    }
 }
 
 /// Runs the C code and the libraries against a made-up service.
@@ -163,6 +175,13 @@ struct FakeServiceTests {
         var other = device()
         other.registry = [:]
         #expect(try await read(other).ok().battery == nil)
+    }
+
+    @Test func anotherKindOfDeviceIsNotSupported() async throws {
+        var other = device()
+        other.identity["ProductType"] = "AppleTV5,3"
+        other.registry = [:]
+        #expect(try await read(other) == .unsupported)
     }
 
     @Test(arguments: [

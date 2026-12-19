@@ -357,6 +357,26 @@ struct USBMonitorTests {
         #expect(states(monitor) == [phone: .ready])
     }
 
+    /// Such as an iPod touch. There is nothing to show or to advise.
+    @Test func unsupportedDevicesAreLeftAlone() async throws {
+        usb.answer(phone, .unsupported)
+        usb.plugIn(phone)
+        await monitor.tick(now: start)
+        #expect(monitor.devices.isEmpty)
+        monitor.isVisible = true
+        for seconds in [5, 60, hour, 30 * day] { await monitor.tick(now: after(seconds)) }
+        #expect(monitor.devices.isEmpty)
+        #expect(usb.reads(phone) == 1 && usb.sessions(phone).count == 1)
+
+        usb.plugIn(phone)
+        await monitor.tick(now: after(30 * day + 5))
+        #expect(usb.reads(phone) == 2)
+        #expect(usb.sessions(phone).map(\.closed).sorted() == [0, 1])
+        usb.unplug(phone)
+        await monitor.tick(now: after(30 * day + 10))
+        #expect(usb.sessions(phone).map(\.closed) == [1, 1])
+    }
+
     @Test func aFailedReadKeepsTheLastValues() async throws {
         try plugIn()
         await monitor.tick(now: start)
@@ -434,10 +454,11 @@ struct USBMonitorTests {
         #expect(monitor.devices.isEmpty && monitor.historyRevision == revision)
     }
 
-    @Test func aLateAnswerDoesNotReachTheNewConnection() async throws {
+    @Test(arguments: [true, false]) func aLateAnswerDoesNotReachTheNewConnection(isSupported: Bool) async throws {
         let gate = Gate()
         usb.hold(phone, at: gate)
         try plugIn()
+        if !isSupported { usb.answer(phone, .unsupported) }
         let tick = Task { await monitor.tick(now: start) }
         await gate.arrival()
         usb.hold(phone, at: nil)

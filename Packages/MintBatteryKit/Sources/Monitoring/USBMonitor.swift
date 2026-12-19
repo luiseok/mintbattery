@@ -26,7 +26,7 @@ import Observation
     private let app: AppVersion
     private let readTimeout: Duration
 
-    /// By UDID, one for each of `devices`.
+    /// By UDID, one for each of `devices`, and for those that are not supported.
     private var connections: [String: Connection] = [:]
     private var lists = (begun: 0, shown: 0)
     let pause = Pause()
@@ -35,7 +35,8 @@ import Observation
 
     private final class Connection {
         /// `denied`: the user does not trust this Mac. Only they may have the device ask again.
-        enum Outcome { case answers, failed, denied }
+        /// `unsupported`: there will be nothing to measure for as long as it is plugged in.
+        enum Outcome { case answers, failed, denied, unsupported }
 
         let attachment: USBAttachment
         let session: any USBSession
@@ -64,7 +65,7 @@ import Observation
             return switch outcome {
             case .answers: schedule.isDue(at: now, atMost: isVisible ? 5 : .infinity)
             case .failed: schedule.isDue(at: now)
-            case .denied: false
+            case .denied, .unsupported: false
             }
         }
     }
@@ -206,6 +207,9 @@ import Observation
         case .deniedTrust:
             connection.outcome = .denied
             update(connection) { $0.state = .deniedTrust }
+        case .unsupported:
+            connection.outcome = .unsupported
+            if isCurrent(connection) { devices.removeAll { $0.id == connection.attachment.udid } }
         case .ok, .failed, nil:
             // The serial number may not change: a device could write into the histories of others.
             if connection.outcome != .denied { connection.outcome = .failed }

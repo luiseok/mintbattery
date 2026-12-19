@@ -8,6 +8,8 @@ public enum USBReadResult: Equatable, Sendable {
     case needsTrust
     /// The user chose not to trust this Mac. Another read could ask again.
     case deniedTrust
+    /// Neither an iPhone nor an iPad.
+    case unsupported
     case failed
 }
 

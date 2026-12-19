@@ -36,8 +36,12 @@ struct IOSDeviceTests {
         }
     }
 
-    @Test func otherKindsOfDevicesAreNotMeasured() {
-        #expect(DeviceIdentity(iosProperties: phone.merging(["ProductType": "iPod9,1"]) { $1 }) == nil)
+    /// They are told apart from devices that do not say what they are.
+    @Test(arguments: [("iPod9,1", true), ("AppleTV5,3", true), ("iPad13,19", false), ("", false)])
+    func otherKindsOfDevicesAreNotMeasured(model: String, isOther: Bool) {
+        let properties = phone.merging(["ProductType": model]) { $1 }
+        #expect(DeviceIdentity.isOtherKind(iosProperties: properties) == isOther)
+        if isOther { #expect(DeviceIdentity(iosProperties: properties) == nil) }
     }
 
     @Test func nameAndSerialCanBeMissing() {

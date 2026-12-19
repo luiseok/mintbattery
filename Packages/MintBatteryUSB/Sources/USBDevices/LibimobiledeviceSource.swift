@@ -80,8 +80,10 @@ final class DeviceSession: USBSession {
         // A single string with broken UTF-8 would otherwise make everything unreadable.
         let valid = Data(String(decoding: xml, as: UTF8.self).utf8)
         guard let answer = try? PropertyListSerialization.propertyList(from: valid, format: nil) as? [String: Any],
-              let identity = (answer["Identity"] as? [String: Any]).flatMap(DeviceIdentity.init(iosProperties:))
-        else { return .failed }
+              let properties = answer["Identity"] as? [String: Any] else { return .failed }
+        guard let identity = DeviceIdentity(iosProperties: properties) else {
+            return DeviceIdentity.isOtherKind(iosProperties: properties) ? .unsupported : .failed
+        }
         let battery = answer["Battery"] as? [String: Any]
         let pack = answer["BatteryPack"] as? [String: Any]
         return .ok(identity, battery.flatMap { BatteryReading(iosProperties: $0, pack: pack) })

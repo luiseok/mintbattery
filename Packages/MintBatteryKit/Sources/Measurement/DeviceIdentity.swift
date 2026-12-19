@@ -2,7 +2,14 @@ import Foundation
 import IOKit
 import SystemConfiguration
 
-public enum DeviceKind: String, Sendable { case mac, iphone, ipad }
+public enum DeviceKind: String, Sendable {
+    case mac, iphone, ipad
+
+    /// From what a device calls its model. Nil for other kinds, such as an iPod touch.
+    init?(iosModel model: String) {
+        if model.hasPrefix("iPhone") { self = .iphone } else if model.hasPrefix("iPad") { self = .ipad } else { return nil }
+    }
+}
 
 public struct DeviceIdentity: Equatable, Sendable {
     public let kind: DeviceKind
@@ -36,13 +43,16 @@ public struct DeviceIdentity: Equatable, Sendable {
     /// kinds of devices, and if the model or the version is missing.
     public init?(iosProperties properties: [String: Any]) {
         func text(_ key: String, _ usable: (String?) -> String?) -> String? { usable(properties[key] as? String) }
-        guard let model = text("ProductType", DeviceText.other), let version = text("ProductVersion", DeviceText.other)
-        else { return nil }
-        let kind: DeviceKind
-        if model.hasPrefix("iPhone") { kind = .iphone } else if model.hasPrefix("iPad") { kind = .ipad } else { return nil }
+        guard let model = text("ProductType", DeviceText.other), let kind = DeviceKind(iosModel: model),
+              let version = text("ProductVersion", DeviceText.other) else { return nil }
         self.init(
             kind: kind, serial: text("SerialNumber", DeviceText.serial), hardwareModel: model,
             deviceName: text("DeviceName", DeviceText.other), osVersion: version)
+    }
+
+    /// Whether a device with these properties says that it is neither an iPhone nor an iPad.
+    public static func isOtherKind(iosProperties properties: [String: Any]) -> Bool {
+        DeviceText.other(properties["ProductType"] as? String).map { DeviceKind(iosModel: $0) == nil } ?? false
     }
 
     public static func thisMac() -> DeviceIdentity {
