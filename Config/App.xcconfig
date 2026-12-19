@@ -7,6 +7,10 @@ COMBINE_HIDPI_IMAGES = YES
 ENABLE_PREVIEWS = YES
 LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks
 
+// The check of the USB libraries reads everything in their folder. The sandbox would only let it
+// read files that are listed one by one. Below /tmp it does not notice, so test this elsewhere.
+ENABLE_USER_SCRIPT_SANDBOXING = NO
+
 // Merged with the keys below.
 INFOPLIST_FILE = Config/Info.plist
 // The name of the file. InfoPlist.xcstrings has the Korean name.
