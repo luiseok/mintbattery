@@ -1,0 +1,82 @@
+import CStorageBridge
+import Testing
+@testable import Measurement
+
+struct StorageReadingTests {
+    private func fill<T>(_ buffer: inout T, with text: String) {
+        withUnsafeMutableBytes(of: &buffer) { bytes in
+            bytes.initializeMemory(as: UInt8.self, repeating: 0)
+            for (i, byte) in text.utf8.prefix(bytes.count).enumerated() { bytes[i] = byte }
+        }
+    }
+
+    @Test func convertsRawCounters() {
+        var raw = mb_nvme_smart()
+        raw.percentageUsed = 2
+        raw.bytesWritten = 45_700_000_000_000
+        raw.bytesRead = 61_000_000_000_000
+        raw.powerCycles = 349
+        raw.powerOnHours = 1_854
+        fill(&raw.modelName, with: "TESTSSD01")
+        fill(&raw.manufacturer, with: "TESTVENDOR")
+        let reading = StorageReading(raw: raw)
+        #expect(reading == StorageReading(
+            percentageUsed: 2, bytesWritten: 45_700_000_000_000, bytesRead: 61_000_000_000_000,
+            powerCycles: 349, powerOnHours: 1_854, model: "TESTSSD01", manufacturer: "TESTVENDOR"))
+    }
+
+    @Test func keepsWearAbove100() {
+        var raw = mb_nvme_smart()
+        raw.percentageUsed = 255
+        #expect(StorageReading(raw: raw).percentageUsed == 255)
+    }
+
+    @Test func clampsOversizedCounters() {
+        var raw = mb_nvme_smart()
+        raw.bytesWritten = .max
+        raw.bytesRead = .max
+        raw.powerCycles = .max
+        raw.powerOnHours = .max
+        let reading = StorageReading(raw: raw)
+        #expect(reading.bytesWritten == .max)
+        #expect(reading.bytesRead == .max)
+        #expect(reading.powerCycles == .max)
+        #expect(reading.powerOnHours == .max)
+    }
+
+    @Test func emptyNamesBecomeNil() {
+        let reading = StorageReading(raw: mb_nvme_smart())
+        #expect(reading.model == nil)
+        #expect(reading.manufacturer == nil)
+    }
+
+    @Test func namesAreTrimmedAndBlankBecomesNil() {
+        var raw = mb_nvme_smart()
+        fill(&raw.modelName, with: "  TESTSSD01 \n")
+        fill(&raw.manufacturer, with: "    ")
+        let reading = StorageReading(raw: raw)
+        #expect(reading.model == "TESTSSD01")
+        #expect(reading.manufacturer == nil)
+    }
+
+    @Test func unterminatedNameStaysInsideTheBuffer() {
+        var raw = mb_nvme_smart()
+        withUnsafeMutableBytes(of: &raw.modelName) { $0.initializeMemory(as: UInt8.self, repeating: UInt8(ascii: "A")) }
+        #expect(StorageReading(raw: raw).model == String(repeating: "A", count: 64))
+    }
+
+    @Test func counterConversionSaturatesInsteadOfWrapping() {
+        #expect(mb_nvme_counter([349, 0]) == 349)
+        #expect(mb_nvme_counter([5, 1]) == .max)              // high word set
+        #expect(mb_nvme_data_units_to_bytes([89_257, 0]) == 89_257 * 512_000)
+        let limit = UInt64.max / 512_000
+        #expect(mb_nvme_data_units_to_bytes([limit, 0]) == limit * 512_000)
+        #expect(mb_nvme_data_units_to_bytes([limit + 1, 0]) == .max)  // multiply would wrap
+        #expect(mb_nvme_data_units_to_bytes([0, 1]) == .max)
+    }
+
+    @Test func readerNeverCrashes() {
+        // Virtual Macs and runners without SMART data return nil.
+        if let reading = InternalStorageReader().read() { #expect(reading.percentageUsed >= 0) }
+    }
+}

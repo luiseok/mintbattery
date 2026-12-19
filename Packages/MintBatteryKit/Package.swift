@@ -8,7 +8,8 @@ let package = Package(
         .library(name: "Measurement", targets: ["Measurement"]),
     ],
     targets: [
-        .target(name: "Measurement"),
+        .target(name: "CStorageBridge", linkerSettings: [.linkedFramework("IOKit")]),
+        .target(name: "Measurement", dependencies: ["CStorageBridge"]),
         .testTarget(name: "MeasurementTests", dependencies: ["Measurement"]),
     ]
 )

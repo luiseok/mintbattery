@@ -34,5 +34,11 @@ struct ThisMacTests {
         #expect((1...100).contains(percent))
         #expect((reading.cycleCount ?? -1) >= 0)
         print("osHealthPercent=\(percent) cycleCount=\(reading.cycleCount.map(String.init) ?? "nil")")
+        // A virtual Mac has no SMART data, so the SSD is optional here.
+        if let ssd = InternalStorageReader().read() {
+            print("ssd percentageUsed=\(ssd.percentageUsed) terabytesWritten=\(Double(ssd.bytesWritten) / 1e12) powerCycles=\(ssd.powerCycles) powerOnHours=\(ssd.powerOnHours)")
+        } else {
+            print("ssd=nil")
+        }
     }
 }
