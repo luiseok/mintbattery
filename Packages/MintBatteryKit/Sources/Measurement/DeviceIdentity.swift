@@ -1,0 +1,92 @@
+import Foundation
+import IOKit
+import SystemConfiguration
+
+public enum DeviceKind: String, Sendable { case mac, iphone, ipad }
+
+public struct DeviceIdentity: Equatable, Sendable {
+    public let kind: DeviceKind
+    public var serial: String?
+    public var hardwareModel: String        // "Mac15,6"
+    public var marketingName: String?       // display only, never stored
+    public var deviceName: String?          // display only, never stored
+    public var chip: String?
+    public var memoryBytes: Int64?
+    public var storageBytes: Int64?
+    public var osVersion: String
+
+    public init(
+        kind: DeviceKind, serial: String? = nil, hardwareModel: String, marketingName: String? = nil,
+        deviceName: String? = nil, chip: String? = nil, memoryBytes: Int64? = nil,
+        storageBytes: Int64? = nil, osVersion: String
+    ) {
+        self.kind = kind
+        self.serial = serial
+        self.hardwareModel = hardwareModel
+        self.marketingName = marketingName
+        self.deviceName = deviceName
+        self.chip = chip
+        self.memoryBytes = memoryBytes
+        self.storageBytes = storageBytes
+        self.osVersion = osVersion
+    }
+
+    public static func thisMac() -> DeviceIdentity {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        return DeviceIdentity(
+            kind: .mac,
+            serial: platformString("IOPlatformSerialNumber"),
+            hardwareModel: sysctlString("hw.model") ?? "",
+            marketingName: productName(),
+            // The local computer name from SystemConfiguration; no network lookup.
+            deviceName: SCDynamicStoreCopyComputerName(nil, nil) as String?,
+            chip: sysctlString("machdep.cpu.brand_string"),
+            memoryBytes: sysctlInt64("hw.memsize"),
+            storageBytes: startupDiskBytes(),
+            osVersion: "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)")
+    }
+
+    private static func sysctlString(_ name: String) -> String? {
+        var size = 0
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 1 else { return nil }
+        var buffer = [CChar](repeating: 0, count: size)
+        guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else { return nil }
+        return nonBlank(String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
+    }
+
+    private static func sysctlInt64(_ name: String) -> Int64? {
+        var value: Int64 = 0
+        var size = MemoryLayout<Int64>.size
+        guard sysctlbyname(name, &value, &size, nil, 0) == 0, value > 0 else { return nil }
+        return value
+    }
+
+    private static func platformString(_ key: String) -> String? {
+        withIOService(matching: "IOPlatformExpertDevice") { service in
+            let value = IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue()
+            return (value as? String).flatMap(nonBlank)
+        }
+    }
+
+    /// `product-name` is a NUL-terminated byte string under `IODeviceTree:/product`.
+    private static func productName() -> String? {
+        let entry = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/product")
+        guard entry != IO_OBJECT_NULL else { return nil }
+        defer { IOObjectRelease(entry) }
+        guard let data = IORegistryEntryCreateCFProperty(entry, "product-name" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? Data else { return nil }
+        return nonBlank(String(decoding: data.prefix { $0 != 0 }, as: UTF8.self))
+    }
+
+    /// Total capacity of the startup volume. On APFS this is the size of the whole
+    /// internal container (what `diskutil info /` reports as TotalSize), not free space.
+    private static func startupDiskBytes() -> Int64? {
+        let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeTotalCapacityKey])
+        return values?.volumeTotalCapacity.flatMap { $0 > 0 ? Int64($0) : nil }
+    }
+
+    private static func nonBlank(_ text: String) -> String? {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+}
