@@ -55,9 +55,10 @@ public final class HistoryStore: Sendable {
             kind: m.deviceKind, serial: m.deviceSerial, hardwareModel: m.hardwareModel ?? "", osVersion: m.osVersion)
         return try database.write { db in
             guard let deviceID = try Self.saveDevice(device, at: m.measuredAt, in: db) else { return false }
-            var last = try Self.lastKnownBattery(deviceID: deviceID, in: db)
-            last?.recordsWithinADay = try Self.recordsWithinADay(of: m.measuredAt, deviceID: deviceID, in: db)
-            guard RecordPolicy.shouldRecord(m, last: last) else { return false }
+            guard try RecordPolicy.shouldRecord(
+                m, last: Self.lastKnownBattery(deviceID: deviceID, in: db),
+                recordsWithinADay: Self.recordsWithinADay(of: m.measuredAt, deviceID: deviceID, in: db)
+            ) else { return false }
             try db.execute(
                 sql: """
                     INSERT INTO battery_measurements (

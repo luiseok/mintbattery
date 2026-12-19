@@ -9,8 +9,6 @@ struct LastKnownBattery {
     var osHealthPercent: Int?
     var osCondition: BatteryCondition?
     var batterySerial: String?
-    /// How many rows the device has within a day of the new reading, before and after it.
-    var recordsWithinADay = 0
 }
 
 struct LastKnownStorage {
@@ -28,17 +26,22 @@ enum RecordPolicy {
 
     /// Capacity in mAh fluctuates on every read, so it is not a reason to record. A reading
     /// without any value is never recorded: it would only put off the next daily record.
-    static func shouldRecord(_ new: BatteryMeasurement, last: LastKnownBattery?) -> Bool {
+    ///
+    /// `recordsWithinADay` is how many rows the device has within a day of the new reading, before
+    /// and after it. They are only counted if the reading would otherwise be recorded.
+    static func shouldRecord(
+        _ new: BatteryMeasurement, last: LastKnownBattery?, recordsWithinADay: @autoclosure () throws -> Int
+    ) rethrows -> Bool {
         guard new.cycleCount != nil || new.osHealthPercent != nil || new.osCondition != nil
                 || new.fullChargeCapacityMAh != nil
                 || new.nominalCapacityMAh != nil || new.designCapacityMAh != nil else { return false }
         guard let last else { return true }
-        guard last.recordsWithinADay < maxRecordsWithinADay else { return false }
-        return isChange(new.cycleCount, from: last.cycleCount)
+        let isWanted = isChange(new.cycleCount, from: last.cycleCount)
             || isChange(new.osHealthPercent, from: last.osHealthPercent)
             || isChange(new.osCondition, from: last.osCondition)
             || isChange(new.batterySerial, from: last.batterySerial)
             || isDue(last: last.measuredAt, now: new.measuredAt)
+        return try isWanted && recordsWithinADay() < maxRecordsWithinADay
     }
 
     static func shouldRecord(_ new: StorageReading, last: LastKnownStorage?, at now: Date) -> Bool {

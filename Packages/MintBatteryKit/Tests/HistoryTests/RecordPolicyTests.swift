@@ -11,14 +11,16 @@ struct RecordPolicyTests {
     }
 
     private func records(
-        after seconds: TimeInterval, last: LastKnownBattery? = nil, _ change: (inout BatteryReading) -> Void = { _ in }
+        after seconds: TimeInterval, last: LastKnownBattery? = nil,
+        recordsWithinADay: @autoclosure () throws -> Int = 0, _ change: (inout BatteryReading) -> Void = { _ in }
     ) throws -> Bool {
         try RecordPolicy.shouldRecord(
-            Sample.measurement(at: start.addingTimeInterval(seconds), change), last: last ?? self.last)
+            Sample.measurement(at: start.addingTimeInterval(seconds), change), last: last ?? self.last,
+            recordsWithinADay: recordsWithinADay())
     }
 
     @Test func firstReadingIsRecorded() throws {
-        #expect(try RecordPolicy.shouldRecord(Sample.measurement(at: start), last: nil))
+        #expect(try RecordPolicy.shouldRecord(Sample.measurement(at: start), last: nil, recordsWithinADay: 0))
         #expect(RecordPolicy.shouldRecord(Sample.storage(), last: nil, at: start))
     }
 
@@ -78,7 +80,7 @@ struct RecordPolicyTests {
             $0.designCapacityMAh = nil
             $0.batterySerial = "TESTBATTERY02"
         }
-        #expect(try !RecordPolicy.shouldRecord(Sample.measurement(at: start, empty), last: nil))
+        #expect(try !RecordPolicy.shouldRecord(Sample.measurement(at: start, empty), last: nil, recordsWithinADay: 0))
         #expect(try !records(after: 60, empty))
         #expect(try !records(after: 86_400, empty))
 
@@ -91,17 +93,22 @@ struct RecordPolicyTests {
                 empty(&$0)
                 value(&$0)
             }
-            #expect(RecordPolicy.shouldRecord(measurement, last: nil))
+            #expect(RecordPolicy.shouldRecord(measurement, last: nil, recordsWithinADay: 0))
         }
     }
 
     /// A device that reports another value every time cannot fill the disk.
     @Test func atMostFiftyRecordsADay() throws {
-        var last = last
-        last.recordsWithinADay = 49
-        #expect(try records(after: 60, last: last) { $0.cycleCount = 110 })
-        last.recordsWithinADay = 50
-        #expect(try !records(after: 60, last: last) { $0.cycleCount = 110 })
+        #expect(try records(after: 60, recordsWithinADay: 49) { $0.cycleCount = 110 })
+        #expect(try !records(after: 60, recordsWithinADay: 50) { $0.cycleCount = 110 })
+        #expect(try !records(after: 86_400, recordsWithinADay: 50))
+    }
+
+    /// Readings come every few seconds, and nearly all of them are not recorded.
+    @Test func recordsAreOnlyCountedWhenItMatters() throws {
+        struct Counted: Error {}
+        #expect(try !records(after: 60, recordsWithinADay: { throw Counted() }()))
+        #expect(throws: Counted.self) { try records(after: 86_400, recordsWithinADay: { throw Counted() }()) }
     }
 
     @Test func storageWearChangeRecords() {
