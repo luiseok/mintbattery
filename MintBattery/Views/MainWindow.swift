@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 struct MainWindow: View {
@@ -29,7 +28,7 @@ struct MainWindow: View {
             }
         }
         .frame(minWidth: 620, minHeight: 360)   // the history tab beside the widest sidebar needs 605
-        .background(WindowVisibility { model.isWindowVisible = $0 })
+        .background(WindowProbe.visibility { model.isWindowVisible = $0 })
     }
 
     /// The history and the analysis need the store. Without it they say why they are empty.
@@ -83,38 +82,6 @@ extension DetailTab {
         case .history: "기록"
         case .analysis: "분석"
         }
-    }
-}
-
-/// Reports whether any part of the window can be seen: not while it is minimized, hidden,
-/// covered or on another space. A window that was closed and is opened again keeps its views, so
-/// only its own notifications count.
-struct WindowVisibility: NSViewRepresentable {
-    let onChange: @MainActor (Bool) -> Void
-
-    func makeNSView(context: Context) -> Probe { Probe(onChange: onChange) }
-    func updateNSView(_ view: Probe, context: Context) {}
-
-    final class Probe: NSView {
-        private let onChange: @MainActor (Bool) -> Void
-
-        init(onChange: @escaping @MainActor (Bool) -> Void) {
-            self.onChange = onChange
-            super.init(frame: .zero)
-        }
-
-        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-
-        override func viewDidMoveToWindow() {
-            NotificationCenter.default.removeObserver(self)
-            if let window {
-                NotificationCenter.default.addObserver(
-                    self, selector: #selector(report), name: NSWindow.didChangeOcclusionStateNotification, object: window)
-            }
-            report()
-        }
-
-        @objc private func report() { onChange(window?.occlusionState.contains(.visible) == true) }
     }
 }
 

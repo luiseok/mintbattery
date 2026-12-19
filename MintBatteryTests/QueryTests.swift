@@ -92,8 +92,8 @@ extension Query {
     @Test func retryShowsProgress() async {
         await query.run { throw Unreadable() }
         let pressed = ContinuousClock.now
-        query.showProgress()
-        #expect(query.isLoading)
+        query.retry()
+        #expect(query.isLoading && query.attempt == 1)
         await query.run { throw Unreadable() }
         #expect(query.hasFailed)
         #expect(ContinuousClock.now - pressed >= Query<Int>.shortestProgress)

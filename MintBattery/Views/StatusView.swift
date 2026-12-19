@@ -23,13 +23,8 @@ struct StatusView: View {
         }
     }
 
-    @ViewBuilder private var battery: some View {
-        if mac.hasBattery == false {
-            NoBatteryText()
-        } else if mac.hasBattery == nil && !mac.hasMeasured {
-            ReadingRow()
-        } else {
-            MainValues(mac: mac)
+    private var battery: some View {
+        BatteryValues(mac: mac) {
             if let battery = mac.battery, let full = battery.fullChargeCapacityMAh {
                 ValueRow("측정 용량", Formatting.capacity(full, design: battery.designCapacityMAh))
             }
@@ -85,19 +80,24 @@ struct StatusView: View {
     }
 }
 
-struct NoBatteryText: View {
-    var body: some View { Text("이 Mac에는 배터리가 없습니다.").foregroundStyle(.secondary) }
-}
-
-/// The two values that matter most. They are never hidden, even when unreadable.
-struct MainValues: View {
+/// What the window and the popup say about the battery, before the details of each.
+struct BatteryValues<Details: View>: View {
     let mac: MacMonitor
+    @ViewBuilder let details: Details
 
     var body: some View {
-        HStack(alignment: .top) {
-            Metric(
-                title: "성능 상태", value: mac.health.map { Formatting.health($0) }, isReading: !mac.hasMeasured)
-            Metric(title: "사이클", value: mac.battery?.cycleCount.map { Formatting.times($0) })
+        if mac.hasBattery == false {
+            Text("이 Mac에는 배터리가 없습니다.").foregroundStyle(.secondary)
+        } else if mac.hasBattery == nil && !mac.hasMeasured {
+            ReadingRow()
+        } else {
+            // The two values that matter most. They are never hidden, even when unreadable.
+            HStack(alignment: .top) {
+                Metric(
+                    title: "성능 상태", value: mac.health.map { Formatting.health($0) }, isReading: !mac.hasMeasured)
+                Metric(title: "사이클", value: mac.battery?.cycleCount.map { Formatting.times($0) })
+            }
+            details
         }
     }
 }
@@ -137,7 +137,7 @@ private struct ValueRow: View {
     }
 }
 
-struct ReadingRow: View {
+private struct ReadingRow: View {
     var body: some View {
         HStack {
             ProgressView().controlSize(.small).accessibilityHidden(true)

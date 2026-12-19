@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import History
 import Measurement
 import Monitoring
@@ -57,13 +57,8 @@ enum DetailTab: Hashable { case status, history, analysis }
     }
 
     /// The model of the running app. Call it once: it starts measuring, until the app quits.
-    /// Quits at once if the user already runs another copy, which would write to the same history.
     static func live() -> AppModel {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        if let other = earlierCopy() {
-            reopen(other)
-            exit(0)
-        }
         let model = AppModel {
             try HistoryStore(url: historyFile(), appVersion: version)
         }
@@ -79,49 +74,10 @@ enum DetailTab: Hashable { case status, history, analysis }
         return URL.applicationSupportDirectory.appending(path: "com.mintreborn.battery/History.sqlite")
     }
 
-    static func isTestOrPreview(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
-        environment["XCTestConfigurationFilePath"] != nil || environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
-    }
-
-    /// Another copy of the same user. Other users' apps are not listed.
-    private static func earlierCopy() -> NSRunningApplication? {
-        let own = NSRunningApplication.current
-        return NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
-            .first { $0 != own && !$0.isTerminated && isEarlier(Copy($0), than: Copy(own)) }
-    }
-
-    /// Makes the other copy show its window, as opening it in Finder would.
-    private static func reopen(_ other: NSRunningApplication) {
-        guard let url = other.bundleURL else { return }
-        let done = DispatchSemaphore(value: 0)
-        NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, _ in done.signal() }
-        _ = done.wait(timeout: .now() + 5)   // the request would end with this copy
-    }
-
-    struct Copy {
-        /// Missing for a copy that was not started through LaunchServices, as in a debugger.
-        let launchDate: Date?
-        let processID: pid_t
-    }
-
-    /// Of two copies exactly one is earlier, so that never both quit. Process IDs mostly go up.
-    static func isEarlier(_ other: Copy, than own: Copy) -> Bool {
-        if let otherDate = other.launchDate, let ownDate = own.launchDate, otherDate != ownDate {
-            return otherDate < ownDate
-        }
-        return other.processID < own.processID
-    }
-
     func measureNow() async {
         guard !isMeasuring else { return }
         isMeasuring = true
         defer { isMeasuring = false }
         await mac.measureNow(now: .now)
-    }
-}
-
-extension AppModel.Copy {
-    init(_ app: NSRunningApplication) {
-        self.init(launchDate: app.launchDate, processID: app.processIdentifier)
     }
 }

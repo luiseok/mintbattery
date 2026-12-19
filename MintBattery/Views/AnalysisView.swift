@@ -8,7 +8,6 @@ struct AnalysisView: View {
     @Bindable var model: AppModel
     let store: HistoryStore
     @State private var query = Query<AnalysisContent>()
-    @State private var attempt = 0
 
     /// A new sample raises the revision once a minute.
     private struct Request: Equatable {
@@ -17,7 +16,7 @@ struct AnalysisView: View {
     }
 
     private var request: Request? {
-        model.revisionToShow.map { Request(period: model.analysisPeriod, revision: $0, attempt: attempt) }
+        model.revisionToShow.map { Request(period: model.analysisPeriod, revision: $0, attempt: query.attempt) }
     }
 
     var body: some View {
@@ -35,11 +34,7 @@ struct AnalysisView: View {
             }
             switch query.state {
             case .loading: ProgressView().frame(maxWidth: .infinity)
-            case .failed:
-                ReadFailure {
-                    query.showProgress()
-                    attempt += 1
-                }
+            case .failed: ReadFailure { query.retry() }
             case .loaded(let content):
                 Group {
                     section(.voltage, content.voltage, in: content)

@@ -5,15 +5,15 @@ import os
 import Testing
 @testable import MintBattery
 
-private struct NoBattery: MacBatteryReading { func read() -> MacBatteryResult { .noBattery } }
-private struct OneBattery: MacBatteryReading {
+struct NoBattery: MacBatteryReading { func read() -> MacBatteryResult { .noBattery } }
+struct OneBattery: MacBatteryReading {
     let reading: BatteryReading
     func read() -> MacBatteryResult { .reading(reading) }
 }
 
-private struct NoHealth: OSHealthReading { func readHealth() async -> OSHealthValues { OSHealthValues() } }
+struct NoHealth: OSHealthReading { func readHealth() async -> OSHealthValues { OSHealthValues() } }
 
-private struct NoStorage: StorageReadingSource { func read() -> StorageReading? { nil } }
+struct NoStorage: StorageReadingSource { func read() -> StorageReading? { nil } }
 
 /// Holds up the SSD reading until the test ends it.
 private struct HeldStorage: StorageReadingSource {
@@ -32,9 +32,9 @@ private struct HeldStorage: StorageReadingSource {
 @MainActor struct AppModelTests {
     /// The tests run inside the app, which must leave the user's history alone meanwhile.
     @Test func theAppNoticesItsTests() {
-        #expect(AppModel.isTestOrPreview())
-        #expect(AppModel.isTestOrPreview(["XCODE_RUNNING_FOR_PREVIEWS": "1"]))
-        #expect(!AppModel.isTestOrPreview(["HOME": "/"]))
+        #expect(Main.isTestOrPreview())
+        #expect(Main.isTestOrPreview(["XCODE_RUNNING_FOR_PREVIEWS": "1"]))
+        #expect(!Main.isTestOrPreview(["HOME": "/"]))
     }
 
     /// Whatever the language of the tests, so it reads the Korean values themselves.
@@ -49,8 +49,8 @@ private struct HeldStorage: StorageReadingSource {
 
     /// Of two copies exactly one must quit, whatever is known about them.
     @Test func onlyTheLaterCopyQuits() {
-        func copy(_ seconds: TimeInterval?, _ processID: pid_t) -> AppModel.Copy {
-            AppModel.Copy(
+        func copy(_ seconds: TimeInterval?, _ processID: pid_t) -> OnlyCopy.Copy {
+            OnlyCopy.Copy(
                 launchDate: seconds.map { Date(timeIntervalSince1970: 1_800_000_000 + $0) }, processID: processID)
         }
         let pairs = [
@@ -60,8 +60,8 @@ private struct HeldStorage: StorageReadingSource {
             (copy(nil, 10), copy(0, 20)), (copy(0, 10), copy(nil, 20)),
         ]
         for (earlier, later) in pairs {
-            #expect(AppModel.isEarlier(earlier, than: later))
-            #expect(!AppModel.isEarlier(later, than: earlier))
+            #expect(OnlyCopy.isEarlier(earlier, than: later))
+            #expect(!OnlyCopy.isEarlier(later, than: earlier))
         }
     }
 

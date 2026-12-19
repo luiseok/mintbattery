@@ -5,7 +5,11 @@ import SwiftUI
     static func main() {
         // Tests and previews run inside the app. They must not measure, nor touch the history,
         // the preferences or the menu bar, so they only get an event loop.
-        if AppModel.isTestOrPreview() { NSApplication.shared.run() } else { MintBatteryApp.main() }
+        if isTestOrPreview() { NSApplication.shared.run() } else { MintBatteryApp.main() }
+    }
+
+    static func isTestOrPreview(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        environment["XCTestConfigurationFilePath"] != nil || environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
     }
 }
 

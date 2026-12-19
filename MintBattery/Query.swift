@@ -8,31 +8,32 @@ import Observation
 
     /// Views are not updated for an equal state: `Observable` compares what is `Equatable`.
     private(set) var state = State.loading
+    /// Counts the retries. It belongs into the ID of the task that calls `run`.
+    private(set) var attempt = 0
     private var newestRead = 0
     private var progressEnds = ContinuousClock.now
 
     /// Long enough to be noticed.
     static var shortestProgress: Duration { .milliseconds(500) }
 
-    /// For a button that reads again: a second failure would otherwise look as if it did nothing.
-    /// Shows progress until the next read has ended.
-    func showProgress() {
+    /// Shows progress until the next read has ended: a second failure would otherwise look as if
+    /// the button did nothing.
+    func retry() {
         state = .loading
         progressEnds = .now + Self.shortestProgress
+        attempt += 1
     }
 
     func run(_ read: @escaping @Sendable () throws -> Value) async {
         newestRead += 1
         let number = newestRead
-        let value = try? await Self.offMainActor(read)
+        let value = try? await offMainActor(read)
         try? await Task.sleep(until: progressEnds, clock: .continuous)
         guard number == newestRead else { return }
         state = value.map(State.loaded) ?? .failed
     }
+}
 
-    @concurrent private nonisolated static func offMainActor(
-        _ read: @Sendable () throws -> Value
-    ) async throws -> Value {
-        try read()
-    }
+@concurrent nonisolated func offMainActor<T: Sendable>(_ body: @Sendable () throws -> T) async rethrows -> T {
+    try body()
 }

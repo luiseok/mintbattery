@@ -9,7 +9,11 @@ struct MenuBarPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            battery
+            BatteryValues(mac: mac) {
+                if let condition = mac.condition { row("배터리 상태", Formatting.condition(condition)) }
+                if let percent = mac.battery?.chargePercent { row("충전량", Formatting.percent(Double(percent))) }
+                if let state = mac.battery?.powerState { row("충전 상태", Formatting.power(state)) }
+            }
             Divider()
             HStack {
                 Button("민트배터리 열기") { show(.main) }
@@ -20,20 +24,6 @@ struct MenuBarPanel: View {
         }
         .padding(16)
         .frame(width: 300)
-    }
-
-    /// With the same words as `StatusView`.
-    @ViewBuilder private var battery: some View {
-        if mac.hasBattery == false {
-            NoBatteryText()
-        } else if mac.hasBattery == nil && !mac.hasMeasured {
-            ReadingRow()
-        } else {
-            MainValues(mac: mac)
-            if let condition = mac.condition { row("배터리 상태", Formatting.condition(condition)) }
-            if let percent = mac.battery?.chargePercent { row("충전량", Formatting.percent(Double(percent))) }
-            if let state = mac.battery?.powerState { row("충전 상태", Formatting.power(state)) }
-        }
     }
 
     private func row(_ title: LocalizedStringKey, _ value: String) -> some View {

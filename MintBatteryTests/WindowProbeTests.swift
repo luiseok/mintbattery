@@ -18,16 +18,16 @@ private final class FakeWindow: NSWindow {
     }
 }
 
-@MainActor struct WindowVisibilityTests {
+@MainActor struct WindowProbeTests {
     @MainActor private final class Reports { var all: [Bool] = [] }
 
     private let reports = Reports()
-    private let probe: WindowVisibility.Probe
+    private let probe: NSView
     private let window = FakeWindow()
 
     init() {
         let reports = reports
-        probe = WindowVisibility.Probe { reports.all.append($0) }
+        probe = WindowProbe.visibility { reports.all.append($0) }.makeView()
         window.contentView = probe
     }
 
@@ -60,5 +60,19 @@ private final class FakeWindow: NSWindow {
         #expect(reports.all.count == count)
         other.setSeen(true)
         #expect(reports.all.last == true)
+    }
+
+    @Test func activationOfTheOwnWindow() {
+        var count = 0
+        let probe = WindowProbe.activation { count += 1 }.makeView()
+        #expect(count == 0)
+        window.contentView = probe
+        #expect(count == 1)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: FakeWindow())
+        #expect(count == 1)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        #expect(count == 2)
+        window.contentView = nil
+        #expect(count == 2)
     }
 }

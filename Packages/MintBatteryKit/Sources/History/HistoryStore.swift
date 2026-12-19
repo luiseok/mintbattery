@@ -6,6 +6,8 @@ public enum HistoryError: Error, Equatable {
     /// The file was written by a newer version of the app.
     case newerVersion
     case cannotOpen
+    /// The records were deleted, but their traces may still be in the file.
+    case notCleaned
 }
 
 /// The local history of every measured device. Calls block while the file is read or
@@ -294,14 +296,14 @@ public final class HistoryStore: Sendable {
 
     // MARK: - Deleting
 
-    /// Deletes a device with everything recorded for it, and its traces in the file. After an
-    /// error the records may be gone but not their traces: calling again, or opening the file
-    /// the next time, finishes the job.
+    /// Deletes a device with everything recorded for it, and its traces in the file. After
+    /// `notCleaned` only the traces are left: calling again, or opening the file the next time,
+    /// removes them. After any other error nothing was deleted.
     public func deleteDevice(id: UUID) throws {
         try database.write { db in
             try db.execute(sql: "DELETE FROM devices WHERE id = ?", arguments: [id.uuidString])
             try PendingCleanUp.mark(db)
         }
-        try PendingCleanUp.finish(database)
+        do { try PendingCleanUp.finish(database) } catch { throw HistoryError.notCleaned }
     }
 }

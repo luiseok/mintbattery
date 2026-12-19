@@ -22,6 +22,7 @@ import SwiftUI
         super.init()
         item.behavior = .removalAllowed
         item.button?.image = NSImage(resource: .menuBarIcon)
+        item.button?.imagePosition = .imageOnly
         item.button?.target = self
         item.button?.action = #selector(togglePopup)
         popup.behavior = .transient
@@ -44,13 +45,17 @@ import SwiftUI
     private func update() {
         withObservationTracking {
             let (items, battery, health) = (settings.menuBarItems, model.mac.battery, model.mac.health)
-            let text = LifecycleRules.menuBarText(items: items, battery: battery, health: health)
-            item.button?.title = text ?? ""
-            item.button?.imagePosition = text == nil ? .imageOnly : .imageLeading
-            item.button?.setAccessibilityLabel(
-                LifecycleRules.menuBarDescription(items: items, battery: battery, health: health))
+            let text = LifecycleRules.menuBarText(items: items, battery: battery, health: health) ?? ""
+            // Every tick brings a new reading, and most change nothing here. Setting the same
+            // values again would draw the menu bar for nothing.
+            if let button = item.button, button.title != text {
+                button.title = text
+                button.imagePosition = text.isEmpty ? .imageOnly : .imageLeading
+            }
+            let label = LifecycleRules.menuBarDescription(items: items, battery: battery, health: health)
+            if item.button?.accessibilityLabel() != label { item.button?.setAccessibilityLabel(label) }
             // The system remembers an item that was dragged out, so this is also needed at launch.
-            item.isVisible = settings.showsMenuBarItem
+            if item.isVisible != settings.showsMenuBarItem { item.isVisible = settings.showsMenuBarItem }
         } onChange: { [weak self] in
             Task { @MainActor in self?.update() }
         }

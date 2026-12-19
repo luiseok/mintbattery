@@ -25,7 +25,6 @@ import Observation
         case notDeleted
         /// The records are gone, but their traces may still be in the file.
         case notCleaned
-        case unknown
     }
 
     let query = Query<[Device]>()
@@ -59,19 +58,22 @@ import Observation
         guard !isDeleting else { return }
         isDeleting = true
         problem = nil
-        let succeeded = await Self.offMainActor { [deleteRecords] in (try? deleteRecords(device.id)) != nil }
+        let outcome: Problem? = await offMainActor { [deleteRecords] in
+            do {
+                try deleteRecords(device.id)
+                return nil
+            } catch HistoryError.notCleaned {
+                return .notCleaned
+            } catch {
+                return .notDeleted
+            }
+        }
+        problem = outcome
         await refresh()
         isDeleting = false
-        // An error can also come after the records are gone, so the list decides.
-        let isLeft: Bool? = if case .loaded(let devices) = query.state {
-            devices.contains { $0.id == device.id }
-        } else { nil }
-        if !succeeded { problem = isLeft.map { $0 ? .notDeleted : .notCleaned } ?? .unknown }
-        if device.isThisMac && isLeft != true {
+        if device.isThisMac && outcome != .notDeleted {
             await mac.startNewHistory(now: .now)
             await refresh()
         }
     }
-
-    @concurrent private nonisolated static func offMainActor<T: Sendable>(_ body: @Sendable () -> T) async -> T { body() }
 }

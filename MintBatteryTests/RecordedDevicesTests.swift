@@ -6,12 +6,6 @@ import os
 import Testing
 @testable import MintBattery
 
-private struct OneBattery: MacBatteryReading {
-    let reading: BatteryReading
-    func read() -> MacBatteryResult { .reading(reading) }
-}
-private struct NoHealth: OSHealthReading { func readHealth() async -> OSHealthValues { OSHealthValues() } }
-private struct NoStorage: StorageReadingSource { func read() -> StorageReading? { nil } }
 private struct Failed: Error {}
 
 @MainActor struct RecordedDevicesTests {
@@ -79,7 +73,7 @@ private struct Failed: Error {}
     @Test func lateErrorIsNotAFailedDeletion() async throws {
         let (devices, before) = try await list { [store] in
             try store.deleteDevice(id: $0)
-            throw Failed()
+            throw HistoryError.notCleaned
         }
         let old = try #require(before.thisMac)
         await devices.delete(old)
@@ -95,16 +89,6 @@ private struct Failed: Error {}
         #expect(devices.problem == .notDeleted)
         #expect(devices.loaded == before)
         #expect(mac.historyRevision == revision)
-    }
-
-    @Test func unreadableListSaysNothingAboutTheDeletion() async throws {
-        let (devices, before) = try await list { [store] _ in
-            try store.close()
-            throw Failed()
-        }
-        await devices.delete(before[0])
-        #expect(devices.problem == .unknown)
-        #expect(devices.query.state == .failed)
     }
 
     @Test func problemEndsWithTheNextDeletion() async throws {

@@ -619,7 +619,7 @@ struct HistoryStoreTests {
         }
         store.database.add(transactionObserver: blocker, extent: .nextTransaction)
         let id = try #require(try store.devices().first { $0.serial == "TESTDEVICE01" }).id
-        #expect(throws: DatabaseError.self) { try store.deleteDevice(id: id) }
+        #expect(throws: HistoryError.notCleaned) { try store.deleteDevice(id: id) }
         #expect(try store.devices().map(\.serial) == ["TESTDEVICE02"])
         #expect(try isMarked(store))
         try store.close()

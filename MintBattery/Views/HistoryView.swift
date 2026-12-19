@@ -8,7 +8,6 @@ struct HistoryView: View {
     let model: AppModel
     let store: HistoryStore
     @State private var query = Query<HistoryContent>()
-    @State private var attempt = 0
 
     private struct Request: Equatable {
         let revision, attempt: Int
@@ -18,15 +17,11 @@ struct HistoryView: View {
         Group {
             switch query.state {
             case .loading: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .failed:
-                ReadFailure {
-                    query.showProgress()
-                    attempt += 1
-                }
+            case .failed: ReadFailure { query.retry() }
             case .loaded(let content): form(content)
             }
         }
-        .task(id: model.revisionToShow.map { Request(revision: $0, attempt: attempt) }) {
+        .task(id: model.revisionToShow.map { Request(revision: $0, attempt: query.attempt) }) {
             guard model.revisionToShow != nil else { return }
             await query.run { [store, identity = model.mac.identity] in
                 try HistoryContent.read(store, identity, now: .now)

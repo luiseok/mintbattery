@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Carries out what `AppLifecycle` decides.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private let model = AppModel.live()
+    private let model: AppModel
     private let settings = AppSettings(.standard)
     private let launchAtLogin = LaunchAtLogin(SMAppService.mainApp)
     private lazy var lifecycle = AppLifecycle(settings: settings, launchAtLogin: launchAtLogin) { [unowned self] in
@@ -13,6 +13,11 @@ import SwiftUI
     private var menuBar: MenuBarController?
     /// Kept after closing, and shown again.
     private var windows: [AppWindow: NSWindow] = [:]
+
+    override init() {
+        OnlyCopy.yieldToEarlier()   // before anything opens the history
+        model = .live()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         menuBar = MenuBarController(
@@ -70,6 +75,7 @@ import SwiftUI
             window.title = String(localized: "설정")
             let content = NSHostingView(rootView: SettingsView(
                 model: model, settings: settings, launchAtLogin: launchAtLogin,
+                devices: model.store.map { RecordedDevices(store: $0, mac: model.mac) },
                 showMenuBarItem: { [unowned self] in lifecycle.setMenuBarItem(shown: $0) }))
             content.sizingOptions = [.minSize, .maxSize]
             window.contentView = content
