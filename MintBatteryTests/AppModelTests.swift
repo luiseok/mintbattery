@@ -5,7 +5,7 @@ import os
 import Testing
 @testable import MintBattery
 
-private struct NoBattery: MacBatteryReading { func read() -> BatteryReading? { nil } }
+private struct NoBattery: MacBatteryReading { func read() -> MacBatteryResult { .noBattery } }
 private struct NoHealth: OSHealthReading { func readHealth() async -> OSHealthValues { OSHealthValues() } }
 
 /// Holds up the SSD reading until the test ends it.
@@ -25,7 +25,38 @@ private struct HeldStorage: StorageReadingSource {
 @MainActor struct AppModelTests {
     /// The tests run inside the app, which must leave the user's history alone meanwhile.
     @Test func theAppNoticesItsTests() {
-        #expect(AppModel.isRunningTests)
+        #expect(AppModel.isTestOrPreview())
+        #expect(AppModel.isTestOrPreview(["XCODE_RUNNING_FOR_PREVIEWS": "1"]))
+        #expect(!AppModel.isTestOrPreview(["HOME": "/"]))
+    }
+
+    /// Whatever the language of the tests, so it reads the Korean values themselves.
+    @Test func nameIsKorean() throws {
+        let path = try #require(Bundle.main.path(forResource: "ko", ofType: "lproj"))
+        let korean = try #require(Bundle(path: path))
+        #expect(korean.localizedString(forKey: "CFBundleDisplayName", value: nil, table: "InfoPlist") == "민트배터리")
+        #expect(Bundle.main.infoDictionary?["LSHasLocalizedDisplayName"] as? Bool == true)
+        // Finder ignores the localized name unless this is the name of the file.
+        #expect(Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String == "MintBattery")
+    }
+
+    @Test func onlyAnEarlierCopyIsActivated() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(AppModel.isEarlier(start, than: start.addingTimeInterval(1)))
+        #expect(!AppModel.isEarlier(start.addingTimeInterval(1), than: start))
+        // A copy started without LaunchServices has no launch date.
+        #expect(AppModel.isEarlier(nil, than: start))
+        #expect(AppModel.isEarlier(start, than: nil))
+        #expect(AppModel.isEarlier(nil, than: nil))
+    }
+
+    @Test func monitorFollowsTheWindow() {
+        let model = AppModel { try .inMemory(appVersion: "1.0.0") }
+        #expect(!model.mac.isVisible)
+        model.isWindowVisible = true
+        #expect(model.mac.isVisible)
+        model.isWindowVisible = false
+        #expect(!model.mac.isVisible)
     }
 
     @Test func storeErrorsAreTold() {

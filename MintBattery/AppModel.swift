@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import History
 import Measurement
 import Monitoring
@@ -16,6 +16,8 @@ enum DetailTab: Hashable { case status, history, analysis }
     let store: HistoryStore?
     let storeState: StoreState
     var selection: SidebarItem? = .thisMac
+    /// Whether any part of the main window can be seen.
+    var isWindowVisible = false { didSet { mac.isVisible = isWindowVisible } }
     /// Whether the user asked for a measurement that has not finished.
     private(set) var isMeasuring = false
 
@@ -40,10 +42,15 @@ enum DetailTab: Hashable { case status, history, analysis }
     }
 
     /// The model of the running app. Call it once: it starts measuring, until the app quits.
-    /// Tests run inside the app, and must neither touch the user's history nor measure.
+    /// Quits at once if the user already runs another copy, which would write to the same history.
+    /// Tests and previews run inside the app, and must neither touch the history nor measure.
     static func live() -> AppModel {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        if isRunningTests { return AppModel { try .inMemory(appVersion: version) } }
+        if isTestOrPreview() { return AppModel { try .inMemory(appVersion: version) } }
+        if let other = earlierCopy() {
+            other.activate()
+            exit(0)
+        }
         let model = AppModel {
             let file = URL.applicationSupportDirectory.appending(path: "com.mintreborn.battery/History.sqlite")
             return try HistoryStore(url: file, appVersion: version)
@@ -52,7 +59,22 @@ enum DetailTab: Hashable { case status, history, analysis }
         return model
     }
 
-    static var isRunningTests: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil }
+    static func isTestOrPreview(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        environment["XCTestConfigurationFilePath"] != nil || environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+    }
+
+    /// Another copy of the same user. Other users' apps are not listed.
+    private static func earlierCopy() -> NSRunningApplication? {
+        let own = NSRunningApplication.current
+        return NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+            .first { $0 != own && !$0.isTerminated && isEarlier($0.launchDate, than: own.launchDate) }
+    }
+
+    /// Two copies started together must not both quit. The launch date is missing for a copy
+    /// that was not started through LaunchServices.
+    static func isEarlier(_ other: Date?, than own: Date?) -> Bool {
+        (other ?? .distantPast) < (own ?? .distantFuture)
+    }
 
     func measureNow() async {
         guard !isMeasuring else { return }

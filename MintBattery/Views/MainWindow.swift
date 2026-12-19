@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct MainWindow: View {
@@ -19,8 +20,8 @@ struct MainWindow: View {
             .navigationTitle(Formatting.deviceName(model.mac.identity))
         }
         .frame(minWidth: 520, minHeight: 360)
-        .onAppear { model.mac.isVisible = true }
-        .onDisappear { model.mac.isVisible = false }
+        .background(WindowVisibility { model.isWindowVisible = $0 })
+        .onDisappear { model.isWindowVisible = false }
     }
 
     @ViewBuilder private var notice: some View {
@@ -29,6 +30,37 @@ struct MainWindow: View {
         } else if model.storeState == .unavailable || model.mac.isSavingFailing {
             NoticeBar(text: "기록을 저장할 수 없습니다. 측정은 계속됩니다.")
         }
+    }
+}
+
+/// Reports whether any part of the window can be seen: not while it is minimized, hidden,
+/// covered or on another space.
+private struct WindowVisibility: NSViewRepresentable {
+    let onChange: @MainActor (Bool) -> Void
+
+    func makeNSView(context: Context) -> Probe { Probe(onChange: onChange) }
+    func updateNSView(_ view: Probe, context: Context) {}
+
+    final class Probe: NSView {
+        private let onChange: @MainActor (Bool) -> Void
+
+        init(onChange: @escaping @MainActor (Bool) -> Void) {
+            self.onChange = onChange
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+        override func viewDidMoveToWindow() {
+            NotificationCenter.default.removeObserver(self)
+            if let window {
+                NotificationCenter.default.addObserver(
+                    self, selector: #selector(report), name: NSWindow.didChangeOcclusionStateNotification, object: window)
+            }
+            report()
+        }
+
+        @objc private func report() { onChange(window?.occlusionState.contains(.visible) == true) }
     }
 }
 

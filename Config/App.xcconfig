@@ -8,5 +8,6 @@ LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks
 
 // Merged with the keys below.
 INFOPLIST_FILE = Config/Info.plist
-INFOPLIST_KEY_CFBundleDisplayName = 민트배터리
+// The name of the file. InfoPlist.xcstrings has the Korean name.
+INFOPLIST_KEY_CFBundleDisplayName = $(PRODUCT_NAME)
 INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.utilities

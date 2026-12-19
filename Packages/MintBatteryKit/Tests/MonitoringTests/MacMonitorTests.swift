@@ -350,6 +350,7 @@ struct MacMonitorTests {
 
     @Test func macWithoutBattery() async throws {
         battery.value = nil
+        battery.isMissing = true
         #expect(monitor.hasBattery == nil)          // not known before the first read
         await monitor.tick(now: start)
         #expect(monitor.hasBattery == false)
@@ -366,7 +367,10 @@ struct MacMonitorTests {
         battery.value = nil
         await monitor.tick(now: after(60))
         #expect(monitor.battery == nil && monitor.health == nil)
-        #expect(monitor.hasBattery == true)         // unread, not missing
+        #expect(monitor.hasBattery == true)
+        battery.isMissing = true
+        await monitor.tick(now: after(62))
+        #expect(monitor.hasBattery == true)         // it was there before
         #expect(try sampleTimes() == [0])
         battery.value = try Self.reading()
         await monitor.tick(now: after(65))
@@ -374,9 +378,10 @@ struct MacMonitorTests {
         #expect(osHealth.reads == 1)
     }
 
-    @Test func batteryReadLateIsThere() async throws {
+    @Test func failedReadDoesNotMeanThatThereIsNoBattery() async throws {
         battery.value = nil
         await monitor.tick(now: start)
+        #expect(monitor.hasBattery == nil && monitor.hasMeasured)
         battery.value = try Self.reading()
         await monitor.tick(now: after(5))
         #expect(monitor.hasBattery == true)

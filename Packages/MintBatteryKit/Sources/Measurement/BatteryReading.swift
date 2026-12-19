@@ -135,7 +135,7 @@ public struct BatteryReading: Equatable, Sendable {
     }
 
     /// A real boolean, or the number 0 or 1 (macOS 27.3 stores some flags that way).
-    private static func bool(_ raw: Any?) -> Bool? {
+    static func bool(_ raw: Any?) -> Bool? {
         if let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue }
         switch integer(raw, signed: false) {
         case 0: return false

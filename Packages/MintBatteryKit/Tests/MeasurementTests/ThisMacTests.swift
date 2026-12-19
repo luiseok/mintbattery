@@ -22,14 +22,17 @@ struct ThisMacTests {
     @Test func macBatteryReaderConformsAndDoesNotCrash() {
         // Desktop Macs have no battery, so only the type is asserted there.
         let reader: any MacBatteryReading = MacBatteryReader()
-        if let reading = reader.read() { #expect(reading.source == .macLocal) }
+        if case .reading(let reading) = reader.read() { #expect(reading.source == .macLocal) }
     }
 
     /// Run with MB_LIVE=1 to compare against System Settings > Battery.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MB_LIVE"] == "1"))
     func liveReading() async throws {
         let health = await SystemProfilerHealthReader().readHealth()
-        let reading = try #require(MacBatteryReader().read())
+        guard case .reading(let reading) = MacBatteryReader().read() else {
+            Issue.record("no battery, or unreadable")
+            return
+        }
         let percent = try #require(health.percent)
         #expect((1...100).contains(percent))
         #expect((reading.cycleCount ?? -1) >= 0)

@@ -24,12 +24,11 @@ struct StatusView: View {
     }
 
     @ViewBuilder private var battery: some View {
-        switch mac.hasBattery {
-        case nil:
-            ReadingRow()
-        case false?:
+        if mac.hasBattery == false {
             Text("이 Mac에는 배터리가 없습니다.").foregroundStyle(.secondary)
-        case true?:
+        } else if mac.hasBattery == nil && !mac.hasMeasured {
+            ReadingRow()
+        } else {
             HStack(alignment: .top) {
                 Metric(
                     title: "성능 상태", value: mac.health.map { Formatting.health($0) },
@@ -74,7 +73,7 @@ struct StatusView: View {
     private var footer: some View {
         HStack {
             if let health = mac.health {
-                Text("마지막 확인 \(Formatting.checkedAt(health.checkedAt, now: .now))")
+                Text("성능 상태 확인 \(Formatting.checkedAt(health.checkedAt, now: .now))")
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -142,7 +141,7 @@ private struct SerialRow: View {
     @State private var isRevealed = false
 
     var body: some View {
-        LabeledContent("시리얼") {
+        LabeledContent {
             Button {
                 isRevealed.toggle()
             } label: {
@@ -155,6 +154,8 @@ private struct SerialRow: View {
             .accessibilityLabel("시리얼")
             .accessibilityValue(isRevealed ? Text(serial) : Text("가려짐"))
             .accessibilityHint(isRevealed ? "누르면 가립니다." : "누르면 표시합니다.")
+        } label: {
+            Text("시리얼").accessibilityHidden(true)   // the button has the same label
         }
     }
 }

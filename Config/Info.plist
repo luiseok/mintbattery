@@ -2,8 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Two copies must not write to the same history. -->
-	<key>LSMultipleInstancesProhibited</key>
+	<key>LSHasLocalizedDisplayName</key>
 	<true/>
 </dict>
 </plist>

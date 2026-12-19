@@ -10,6 +10,7 @@ final class FakeReader<Value: Sendable>: Sendable {
         var usedMainThread = false
         var gate: Gate?
         var condition: BatteryCondition? = .normal   // only for the OS health reader
+        var isMissing = false                        // only for the battery reader
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -25,6 +26,12 @@ final class FakeReader<Value: Sendable>: Sendable {
     var condition: BatteryCondition? {
         get { state.withLock { $0.condition } }
         set { state.withLock { $0.condition = newValue } }
+    }
+
+    /// Whether a battery reader without a value reports that there is no battery.
+    var isMissing: Bool {
+        get { state.withLock { $0.isMissing } }
+        set { state.withLock { $0.isMissing = newValue } }
     }
 
     /// Holds up `read()` of the OS health reader.
@@ -45,7 +52,13 @@ final class FakeReader<Value: Sendable>: Sendable {
     }
 }
 
-extension FakeReader: MacBatteryReading where Value == BatteryReading {}
+extension FakeReader: MacBatteryReading where Value == BatteryReading {
+    /// Without a value, the read fails unless the battery is missing.
+    func read() -> MacBatteryResult {
+        let reading: BatteryReading? = read()
+        return reading.map(MacBatteryResult.reading) ?? (isMissing ? .noBattery : .failed)
+    }
+}
 extension FakeReader: StorageReadingSource where Value == StorageReading {}
 extension FakeReader: OSHealthReading where Value == Int {
     /// Like the real reader, returns nil when it is cancelled.

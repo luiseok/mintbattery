@@ -1,20 +1,32 @@
 import Foundation
-import IOKit
+import IOKit.pwr_mgt
 
-public protocol MacBatteryReading: Sendable { func read() -> BatteryReading? }
+public enum MacBatteryResult: Equatable, Sendable {
+    case reading(BatteryReading)
+    case noBattery
+    /// Says nothing about whether there is a battery.
+    case failed
+}
 
-/// Reads this Mac's battery from the IOKit `AppleSmartBattery` service.
-/// Returns nil on a Mac without a battery or when the service cannot be read.
+public protocol MacBatteryReading: Sendable { func read() -> MacBatteryResult }
+
+/// Reads this Mac's battery from the IOKit `AppleSmartBattery` service. Without a battery, the
+/// service does not exist or says so.
 public struct MacBatteryReader: MacBatteryReading {
     public init() {}
 
-    public func read() -> BatteryReading? {
+    public func read() -> MacBatteryResult {
         withIOService(matching: "AppleSmartBattery") { service in
             var propertiesRef: Unmanaged<CFMutableDictionary>?
             guard IORegistryEntryCreateCFProperties(service, &propertiesRef, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-                  let properties = propertiesRef?.takeRetainedValue() as? [String: Any] else { return nil }
-            return BatteryReading(macProperties: properties)
-        }
+                  let properties = propertiesRef?.takeRetainedValue() as? [String: Any] else { return .failed }
+            return Self.result(properties)
+        } ?? .noBattery
+    }
+
+    static func result(_ properties: [String: Any]) -> MacBatteryResult {
+        if let reading = BatteryReading(macProperties: properties) { return .reading(reading) }
+        return BatteryReading.bool(properties[kIOPMPSBatteryInstalledKey]) == false ? .noBattery : .failed
     }
 }
 
