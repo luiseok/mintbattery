@@ -54,7 +54,7 @@ struct OSHealthReaderTests {
     // checks that nothing it started is left, and kills leftovers if it fails.
 
     @Test func timesOut() async throws {
-        let marker = "sleep 31.01"
+        let marker = "sleep 5.01"
         defer { _ = try? Self.pgrep(marker, kill: true) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker)"], timeout: .milliseconds(200))
@@ -65,7 +65,7 @@ struct OSHealthReaderTests {
     }
 
     @Test func limitHoldsWhenTerminationIsIgnored() async throws {
-        let marker = "sleep 31.02"
+        let marker = "sleep 5.02"
         defer { _ = try? Self.pgrep(marker, kill: true) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "trap '' TERM; \(marker); true"], timeout: .milliseconds(200))
@@ -76,7 +76,7 @@ struct OSHealthReaderTests {
     }
 
     @Test func limitHoldsWhileADescendantKeepsStdoutOpen() async throws {
-        let marker = "sleep 31.03"
+        let marker = "sleep 5.03"
         defer { _ = try? Self.pgrep(marker, kill: true) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker) & wait"], timeout: .milliseconds(200))
@@ -87,7 +87,7 @@ struct OSHealthReaderTests {
     }
 
     @Test func timeoutLeavesNoDescendantBehind() async throws {
-        let marker = "sleep 31.04"
+        let marker = "sleep 5.04"
         defer { _ = try? Self.pgrep(marker, kill: true) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker) & trap '' TERM; wait"], timeout: .milliseconds(300))
@@ -96,7 +96,7 @@ struct OSHealthReaderTests {
     }
 
     @Test func cancellationStopsTheProcess() async throws {
-        let marker = "sleep 31.05"
+        let marker = "sleep 5.05"
         defer { _ = try? Self.pgrep(marker, kill: true) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker)"], timeout: .seconds(20))
