@@ -283,7 +283,7 @@ struct RawValueTests {
             return result
         }
         // Something has to be usable, or there is no reading.
-        func usable(_ properties: [String: Any]) -> [String: Any] { properties.merging(["CycleCount": Int64.max]) { $1 } }
+        func usable(_ properties: [String: Any]) -> [String: Any] { properties.merging(["DesignCapacity": Int64.max]) { $1 } }
         let phone = try rawValues(BatteryReading(iosProperties: usable(filled(.ios)), pack: filled(.pack))).utf8.count
         var reading = try #require(BatteryReading(macProperties: usable(filled(.mac))))
         reading.add(systemProfiler(text, text), readAt: start)

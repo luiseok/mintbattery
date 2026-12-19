@@ -119,6 +119,15 @@ struct HistoryContentTests {
         #expect(oneHealth.bytesWritten.state.points.map(\.value) == [5, 6])
     }
 
+    /// Any number can be stored, also one that a `Double` rounds to more than an `Int` can hold.
+    @Test func theLatestCycleCountIsThatOfTheCurrentBattery() {
+        #expect(content([Battery(day: 0, cycles: 5), Battery(day: 1)]).latestCycleCount == 5)
+        #expect(content([
+            Battery(day: 0, cycles: 900, serial: "TESTBATTERY01"), Battery(day: 1, serial: "TESTBATTERY02"),
+        ]).latestCycleCount == nil)
+        #expect(content([Battery(day: 0, cycles: .max)]).latestCycleCount == .max)
+    }
+
     @Test func tablesKeepEveryRowNewestFirst() {
         let content = content(
             [0, 400, 2, -9_000, 10].map { Battery(day: $0) }, ssd: [(0, 5), (400, 6), (2, 7)], now: 31)

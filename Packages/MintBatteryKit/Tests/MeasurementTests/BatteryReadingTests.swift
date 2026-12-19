@@ -162,6 +162,17 @@ private var ios: [String: Any] { [
     #expect(r.osHealthPercent == nil && r.estimatedHealthPercent == 95)
 }
 
+/// The raw value stays as it was read.
+@Test(arguments: [(0, 0), (100_000, 100_000), (100_001, nil), (Int.max, nil)] as [(Int, Int?)])
+func implausibleCycleCountsCountAsNotRead(sent: Int, count: Int?) throws {
+    let p: [String: Any] = ["CycleCount": sent, "CurrentCapacity": 85]
+    for r in [BatteryReading(macProperties: p), BatteryReading(iosProperties: p, pack: nil)] {
+        let reading = try #require(r)
+        #expect(reading.cycleCount == count)
+        #expect(reading.raw["battery"]?["CycleCount"] == .integer(Int64(sent)))
+    }
+}
+
 @Test func blankSerialIsSkipped() throws {
     var p = nested
     p["Serial"] = "  "

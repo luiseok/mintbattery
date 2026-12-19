@@ -130,6 +130,11 @@ struct HistoryContent: Equatable, Sendable {
         return first.addingTimeInterval(-margin)...last.addingTimeInterval(margin)
     }
 
+    /// Of the current battery. Not from `cycles`, whose `Double` can be too large for an `Int`.
+    var latestCycleCount: Int? {
+        battery.lazy.filter(\.isOfCurrentBattery).compactMap(\.record.measurement.cycleCount).first
+    }
+
     /// A Mac whose battery is not found any more still has its records.
     func showsBattery(hasBattery: Bool?) -> Bool { hasBattery != false || !battery.isEmpty }
 

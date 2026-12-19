@@ -74,7 +74,8 @@ public struct BatteryReading: Equatable, Sendable {
             .flatMap { [$0["AppleRawMaxCapacity"], $0["FullChargeCapacity"]] }
             .compactMap { $0?.integer() }
             .first(where: Self.isCapacity)
-        cycleCount = integer("CycleCount") { $0 != Self.invalidRead }
+        // No battery lasts for that many cycles.
+        cycleCount = integer("CycleCount") { $0 <= 100_000 && $0 != Self.invalidRead }
         voltageMV = integer("Voltage") { $0 > 0 && $0 != Self.invalidRead }
         amperageMA = integer("Amperage", signed: true)
         chargePercent = all.lazy.compactMap(Self.chargePercent).first

@@ -137,7 +137,7 @@ private struct PastStatus: View {
                             health: content.health.summary.map {
                                 Formatting.health($0.latest, isEstimated: $0.isEstimated)
                             },
-                            cycles: content.cycles.summary.map { Int($0.latest) })
+                            cycles: content.latestCycleCount)
                         CapacityRow(full: last.fullChargeCapacityMAh, design: last.designCapacityMAh)
                     } else {
                         Text("아직 기록이 없습니다.").foregroundStyle(.secondary)
