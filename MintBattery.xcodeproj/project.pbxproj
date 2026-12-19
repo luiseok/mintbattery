@@ -282,15 +282,6 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		4D4200000000000000000022 /* Build configuration list for PBXProject "MintBattery" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				4D4200000000000000000024 /* Debug */,
-				4D4200000000000000000025 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
 		4D420000000000000000001A /* Build configuration list for PBXNativeTarget "MintBattery" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -305,6 +296,15 @@
 			buildConfigurations = (
 				4D4200000000000000000028 /* Debug */,
 				4D4200000000000000000029 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4D4200000000000000000022 /* Build configuration list for PBXProject "MintBattery" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D4200000000000000000024 /* Debug */,
+				4D4200000000000000000025 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
