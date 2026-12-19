@@ -1,0 +1,85 @@
+import Foundation
+
+/// One point of a chart line: the mean of the samples it stands for, and their range.
+public struct ChartPoint: Equatable, Sendable {
+    public let at: Date
+    public let mean, min, max: Double
+    /// Points of one segment are joined by a line; a new segment starts after a gap.
+    public let segment: Int
+}
+
+public enum ChartSeries {
+    /// Reduces samples in time order to at most `maxPoints` points, never merging samples
+    /// across a gap. Fewer samples than that stay as they are.
+    ///
+    /// Each segment gets points in proportion to its duration, and at least one, so the
+    /// count exceeds `maxPoints` only when there are more segments than that. A segment is
+    /// cut into buckets of equal duration, and each non-empty bucket gives one point at the
+    /// mean time of its samples.
+    public static func points(_ samples: [(Date, Double)], gap: TimeInterval = 180, maxPoints: Int = 500) -> [ChartPoint] {
+        let segments = split(samples, gap: gap)
+        if samples.count <= maxPoints {
+            return segments.enumerated().flatMap { number, range in
+                samples[range].map { ChartPoint(at: $0.0, mean: $0.1, min: $0.1, max: $0.1, segment: number) }
+            }
+        }
+        let allotment = allot(maxPoints, to: segments.map { duration(of: samples[$0]) })
+        return zip(segments, allotment).enumerated().flatMap { number, item in
+            bucketed(samples[item.0], into: item.1, segment: number)
+        }
+    }
+
+    /// The index ranges of the runs of samples that are close enough to be joined.
+    private static func split(_ samples: [(Date, Double)], gap: TimeInterval) -> [Range<Int>] {
+        var ranges: [Range<Int>] = []
+        var from = 0
+        for i in samples.indices.dropFirst() where samples[i].0.timeIntervalSince(samples[i - 1].0) > gap {
+            ranges.append(from..<i)
+            from = i
+        }
+        if from < samples.count { ranges.append(from..<samples.count) }
+        return ranges
+    }
+
+    private static func duration(of run: ArraySlice<(Date, Double)>) -> TimeInterval {
+        guard let first = run.first, let last = run.last else { return 0 }
+        return Swift.max(0, last.0.timeIntervalSince(first.0))
+    }
+
+    /// Every segment gets one point; the points left over are shared out by duration, the
+    /// largest remainders first.
+    private static func allot(_ total: Int, to durations: [TimeInterval]) -> [Int] {
+        var counts = [Int](repeating: 1, count: durations.count)
+        let sum = durations.reduce(0, +)
+        guard total > durations.count, sum > 0 else { return counts }
+        let spare = total - durations.count
+        let shares = durations.map { Double(spare) * $0 / sum }
+        for i in counts.indices { counts[i] += Int(shares[i]) }
+        let order = shares.indices.sorted { shares[$0] - shares[$0].rounded(.down) > shares[$1] - shares[$1].rounded(.down) }
+        for i in order.prefix(total - counts.reduce(0, +)) { counts[i] += 1 }
+        return counts
+    }
+
+    private static func bucketed(_ run: ArraySlice<(Date, Double)>, into count: Int, segment: Int) -> [ChartPoint] {
+        guard let origin = run.first?.0 else { return [] }
+        let span = duration(of: run)
+        // More buckets than samples would only be empty.
+        let buckets = Swift.min(count, run.count)
+        var sums = [(time: Double, value: Double, min: Double, max: Double, n: Int)](
+            repeating: (0, 0, .infinity, -.infinity, 0), count: buckets)
+        for (date, value) in run {
+            let offset = date.timeIntervalSince(origin)
+            let i = span > 0 ? Swift.min(buckets - 1, Swift.max(0, Int(offset / span * Double(buckets)))) : 0
+            sums[i].time += offset
+            sums[i].value += value
+            sums[i].min = Swift.min(sums[i].min, value)
+            sums[i].max = Swift.max(sums[i].max, value)
+            sums[i].n += 1
+        }
+        return sums.filter { $0.n > 0 }.map {
+            ChartPoint(
+                at: origin.addingTimeInterval($0.time / Double($0.n)), mean: $0.value / Double($0.n),
+                min: $0.min, max: $0.max, segment: segment)
+        }
+    }
+}

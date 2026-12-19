@@ -147,7 +147,7 @@ public final class HistoryStore: Sendable {
     }
 
     /// A device is seen at least as late as its measurements.
-    private static func markSeen(deviceID: String, at now: Date, in db: Database) throws {
+    static func markSeen(deviceID: String, at now: Date, in db: Database) throws {
         try db.execute(
             sql: "UPDATE devices SET last_seen_at = :now WHERE id = :device AND last_seen_at < :now",
             arguments: ["now": now.unixMilliseconds, "device": deviceID])
