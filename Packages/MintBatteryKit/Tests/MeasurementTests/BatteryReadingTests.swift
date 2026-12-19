@@ -254,3 +254,15 @@ private var ios: [String: Any] { [
     let q = try #require(BatteryReading(iosProperties: ["CycleCount": 1], pack: ["FullChargeCapacity": 100]))
     #expect(q.fullChargeCapacityMAh == nil)
 }
+
+// MARK: Fix round 2
+
+@Test func extremeChargeValuesDoNotTrap() throws {
+    let extreme: [String: Any] = ["CycleCount": 5, "CurrentCapacity": Int.max, "MaxCapacity": 2]
+    let mac = try #require(BatteryReading(macProperties: extreme))
+    #expect(mac.chargePercent == nil && mac.cycleCount == 5)
+    let ios = try #require(BatteryReading(iosProperties: extreme, pack: nil))
+    #expect(ios.chargePercent == nil && ios.cycleCount == 5)
+    let huge = try #require(BatteryReading(macProperties: ["CycleCount": 5, "CurrentCapacity": NSNumber(value: UInt64.max), "MaxCapacity": 1]))
+    #expect(huge.chargePercent == nil)
+}

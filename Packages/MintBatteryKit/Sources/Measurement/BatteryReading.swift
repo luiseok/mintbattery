@@ -17,7 +17,7 @@ public struct BatteryReading: Equatable, Sendable {
     public var chargePercent: Int?
     public var voltageMV: Int?
     public var amperageMA: Int?
-    public var powerState: PowerState?       // nil when none of the three power keys exist
+    public var powerState: PowerState?       // nil when the state cannot be determined
 
     /// Full charge capacity as a percentage of design capacity. Always an estimate.
     public var estimatedHealthPercent: Double? {
@@ -113,13 +113,14 @@ public struct BatteryReading: Equatable, Sendable {
     /// lookup moves on to the next container.
     private static func chargePercent(in dict: [String: Any]) -> Int? {
         guard let current = integer(dict["CurrentCapacity"], signed: false) else { return nil }
-        let percent: Int
+        let percent: Double
         if let max = integer(dict["MaxCapacity"], signed: false), max > 0, max != 100 {
-            percent = Int((Double(current) / Double(max) * 100).rounded())
+            percent = (Double(current) / Double(max) * 100).rounded()
         } else {
-            percent = current
+            percent = Double(current)
         }
-        return (0...100).contains(percent) ? percent : nil
+        // Range-check before converting: Int(Double) traps on huge device-supplied values.
+        return (0...100).contains(percent) ? Int(percent) : nil
     }
 
     /// IORegistry integers can arrive as unsigned 64-bit two's complement, so signed
