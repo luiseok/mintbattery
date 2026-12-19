@@ -90,7 +90,16 @@ struct HistoryStoreTests {
         let measurement = try #require(try store.batteryHistory(deviceID: device.id).first)
         #expect(measurement.osHealthPercent == nil)
         #expect(measurement.estimatedHealthPercent != nil)
-        #expect(try store.lastKnownOSHealth(serial: "TESTDEVICE01") == nil)
+        #expect(try store.lastKnownOSHealth(of: Sample.mac()) == nil)
+    }
+
+    @Test func lastKnownHealthIsOnlyForTheSameKind() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        try store.recordBattery(Sample.battery(), of: Sample.mac(), at: start)
+        let phone = DeviceIdentity(kind: .iphone, serial: "TESTDEVICE01", hardwareModel: "iPhone16,1", osVersion: "27.0")
+        #expect(try store.lastKnownOSHealth(of: phone) == nil)
+        #expect(try store.lastKnownOSHealth(of: Sample.mac(serial: nil)) == nil)
+        #expect(try store.lastKnownOSHealth(of: Sample.mac())?.percent == 92)
     }
 
     @Test func namesAreNeverStored() throws {
@@ -118,7 +127,7 @@ struct HistoryStoreTests {
         #expect(try store.recordBattery(Sample.battery { $0.osHealthPercent = nil }, of: Sample.mac(), at: after(day)))
         #expect(try !store.recordBattery(Sample.battery(), of: Sample.mac(), at: after(day + 60)))
 
-        let known = try #require(try store.lastKnownOSHealth(serial: " TESTDEVICE01\n"))
+        let known = try #require(try store.lastKnownOSHealth(of: Sample.mac(serial: " TESTDEVICE01\n")))
         #expect(known.percent == 92)
         #expect(known.measuredAt == start)
     }
@@ -169,7 +178,7 @@ struct HistoryStoreTests {
             $0.osHealthPercent = nil
         }
         #expect(try store.recordBattery(new, of: Sample.mac(), at: after(60)))
-        #expect(try store.lastKnownOSHealth(serial: "TESTDEVICE01") == nil)
+        #expect(try store.lastKnownOSHealth(of: Sample.mac()) == nil)
 
         // A row without a battery serial belongs to the battery before it.
         let unidentified = try Sample.battery {
@@ -177,7 +186,7 @@ struct HistoryStoreTests {
             $0.osHealthPercent = 99
         }
         #expect(try store.recordBattery(unidentified, of: Sample.mac(), at: after(120)))
-        let known = try #require(try store.lastKnownOSHealth(serial: "TESTDEVICE01"))
+        let known = try #require(try store.lastKnownOSHealth(of: Sample.mac()))
         #expect(known.percent == 99 && known.measuredAt == after(120))
         #expect(try !store.recordBattery(unidentified, of: Sample.mac(), at: after(180)))
     }
@@ -193,13 +202,13 @@ struct HistoryStoreTests {
         #expect(try store.recordBattery(newUnread, of: Sample.mac(), at: after(60)))
         #expect(try store.recordBattery(new, of: Sample.mac(), at: after(120)))
         #expect(try !store.recordBattery(new, of: Sample.mac(), at: after(180)))
-        #expect(try store.lastKnownOSHealth(serial: "TESTDEVICE01")?.measuredAt == after(120))
+        #expect(try store.lastKnownOSHealth(of: Sample.mac())?.measuredAt == after(120))
 
         // Putting the first battery back starts over too.
         var oldUnread = old
         oldUnread.osHealthPercent = nil
         #expect(try store.recordBattery(oldUnread, of: Sample.mac(), at: after(240)))
-        #expect(try store.lastKnownOSHealth(serial: "TESTDEVICE01") == nil)
+        #expect(try store.lastKnownOSHealth(of: Sample.mac()) == nil)
         #expect(try store.recordBattery(old, of: Sample.mac(), at: after(300)))
     }
 
@@ -217,7 +226,7 @@ struct HistoryStoreTests {
             }
             #expect(try store.recordBattery(reading, of: Sample.mac(), at: after(Double(index))))
         }
-        return try store.lastKnownOSHealth(serial: "TESTDEVICE01")?.percent
+        return try store.lastKnownOSHealth(of: Sample.mac())?.percent
     }
 
     @Test func rowsBetweenTwoBatteriesBelongToNeither() throws {
@@ -793,7 +802,7 @@ struct HistoryStoreTests {
         #expect(throws: (any Error).self) { try store.recordStorage(Sample.storage(), of: Sample.mac(), at: start) }
         #expect(throws: (any Error).self) { try store.batteryHistory(deviceID: id) }
         #expect(throws: (any Error).self) { try store.storageHistory(deviceID: id) }
-        #expect(throws: (any Error).self) { try store.lastKnownOSHealth(serial: "TESTDEVICE01") }
+        #expect(throws: (any Error).self) { try store.lastKnownOSHealth(of: Sample.mac()) }
         #expect(throws: (any Error).self) { try store.deleteDevice(id: id) }
     }
 }

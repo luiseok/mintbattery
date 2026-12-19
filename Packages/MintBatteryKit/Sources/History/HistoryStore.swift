@@ -136,6 +136,12 @@ public final class HistoryStore: Sendable {
                 "memory": d.memoryBytes, "storage": d.storageBytes,
                 "now": now.unixMilliseconds, "day": Int64(RecordPolicy.interval * 1_000),
             ])
+        return try deviceID(of: d, in: db)
+    }
+
+    /// The ID of the stored device with this serial number and kind, if any.
+    static func deviceID(of d: DeviceIdentity, in db: Database) throws -> String? {
+        guard let serial = serial(d.serial) else { return nil }
         return try String.fetchOne(
             db, sql: "SELECT id FROM devices WHERE serial = ? AND kind = ?", arguments: [serial, d.kind.rawValue])
     }
@@ -223,7 +229,7 @@ public final class HistoryStore: Sendable {
     }
 
     /// Rounds the way the file does, so that times compare the same before and after storing.
-    private static func storedPrecision(_ date: Date) -> Date {
+    static func storedPrecision(_ date: Date) -> Date {
         Date(unixMilliseconds: date.unixMilliseconds)
     }
 
@@ -257,12 +263,10 @@ public final class HistoryStore: Sendable {
     }
 
     /// The health the OS last reported for the battery now in the device, never an estimate,
-    /// and when that was recorded.
-    public func lastKnownOSHealth(serial: String) throws -> (percent: Int, measuredAt: Date)? {
+    /// and when that was recorded. Nil for a device of another kind with the same serial number.
+    public func lastKnownOSHealth(of d: DeviceIdentity) throws -> (percent: Int, measuredAt: Date)? {
         try database.read { db in
-            guard let deviceID = try String.fetchOne(
-                db, sql: "SELECT id FROM devices WHERE serial = ?", arguments: [Self.serial(serial)])
-            else { return nil }
+            guard let deviceID = try Self.deviceID(of: d, in: db) else { return nil }
             return try Row.fetchOne(
                 db,
                 sql: """
