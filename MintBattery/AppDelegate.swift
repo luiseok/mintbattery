@@ -11,7 +11,7 @@ import SwiftUI
         perform($0)
     }
     private var menuBar: MenuBarController?
-    /// Kept after closing, and shown again.
+    /// The open ones, minimized or not.
     private var windows: [AppWindow: NSWindow] = [:]
 
     override init() {
@@ -38,6 +38,9 @@ import SwiftUI
 
     func windowWillClose(_ notification: Notification) {
         guard let window = windows.first(where: { $0.value === notification.object as? NSWindow })?.key else { return }
+        // Opened again, it starts afresh: a serial number that was shown is hidden again. Without
+        // its content the window also reports that it cannot be seen.
+        windows.removeValue(forKey: window)?.contentView = nil
         lifecycle.windowClosed(window)
     }
 

@@ -27,7 +27,7 @@ import SwiftUI
         item.button?.action = #selector(togglePopup)
         popup.behavior = .transient
         popup.delegate = self
-        popup.contentViewController = NSHostingController(rootView: MenuBarPanel(mac: model.mac) { [popup] in
+        popup.contentViewController = NSHostingController(rootView: MenuBarPanel(model: model) { [popup] in
             popup.close()
             show($0)
         })

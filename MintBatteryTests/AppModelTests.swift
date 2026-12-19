@@ -141,6 +141,22 @@ private struct HeldStorage: StorageReadingSource {
         #expect(AppModel { try .inMemory(appVersion: "1.0.0") }.storeState == .ready)
     }
 
+    /// The popup shows it as well, since the window can stay closed for weeks.
+    @Test func missingRecordsAreTold() async throws {
+        #expect(AppModel { throw HistoryError.newerVersion }.recordingProblem != nil)
+        #expect(AppModel { throw HistoryError.cannotOpen }.recordingProblem != nil)
+
+        let battery = OneBattery(reading: try #require(BatteryReading(macProperties: ["CycleCount": 109])))
+        let model = AppModel(battery: battery, osHealth: NoHealth(), storage: NoStorage()) {
+            try .inMemory(appVersion: "1.0.0")
+        }
+        await model.measureNow()
+        #expect(model.recordingProblem == nil)
+        try model.store?.close()
+        for _ in 0..<3 { await model.measureNow() }     // one failure can pass
+        #expect(model.recordingProblem != nil)
+    }
+
     @Test(.timeLimit(.minutes(1))) func measuringLastsUntilTheResultIsThere() async {
         let storage = HeldStorage()
         let model = AppModel(battery: NoBattery(), osHealth: NoHealth(), storage: storage) {

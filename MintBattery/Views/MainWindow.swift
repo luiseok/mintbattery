@@ -47,25 +47,31 @@ struct MainWindow: View {
     }
 
     @ViewBuilder private var notice: some View {
-        if let text = model.storeState.notice {
-            if model.tab == .status { NoticeBar(text: text) }
-        } else if model.mac.isSavingFailing {
-            NoticeBar(text: Self.cannotSave)
+        if let text = model.recordingProblem {
+            // The other tabs say themselves why they are empty.
+            if model.store != nil || model.tab == .status { NoticeBar(text: text) }
         } else if settings.needsFirstRunNotice && settings.showsMenuBarItem {
             NoticeBar(text: "창을 닫아도 메뉴 막대에서 계속 기록합니다.", isWarning: false) { settings.endFirstRunNotice() }
                 .onAppear { settings.firstRunNoticeAppeared() }
         }
     }
+}
 
-    fileprivate static let cannotSave: LocalizedStringKey = "기록을 저장할 수 없습니다. 측정은 계속됩니다."
+extension AppModel {
+    /// Why nothing is recorded at present. Nil if all is well.
+    var recordingProblem: LocalizedStringKey? {
+        storeState.notice ?? (mac.isSavingFailing ? StoreState.cannotSave : nil)
+    }
 }
 
 extension AppModel.StoreState {
+    @MainActor fileprivate static let cannotSave: LocalizedStringKey = "기록을 저장할 수 없습니다. 측정은 계속됩니다."
+
     @MainActor fileprivate var notice: LocalizedStringKey? {
         switch self {
         case .ready: nil
         case .newerVersion: "더 새로운 버전에서 만든 기록입니다. 앱을 업데이트하십시오."
-        case .unavailable: MainWindow.cannotSave
+        case .unavailable: Self.cannotSave
         }
     }
 

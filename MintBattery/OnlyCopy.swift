@@ -1,17 +1,33 @@
 import AppKit
+import os
 
 /// Two copies of the same user would write to the same history.
 enum OnlyCopy {
-    /// Quits if an earlier copy runs, and makes that one show its window as opening it in Finder would.
+    /// Quits if an earlier copy runs and shows its window, as if it was opened in Finder. Takes its
+    /// place if it cannot: it may be quitting, or was moved, deleted or replaced while it ran.
     static func yieldToEarlier() {
         guard let other = earlier() else { return }
-        if let url = other.bundleURL {
-            let done = DispatchSemaphore(value: 0)
-            NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, _ in done.signal() }
-            _ = done.wait(timeout: .now() + 5)   // the request would end with this copy
-        }
-        exit(0)
+        if showWindow(of: other) { exit(0) }
+        other.terminate()
+        for _ in 0..<50 where isRunning(other) { usleep(100_000) }
+        if isRunning(other) { exit(0) }
     }
+
+    private static func showWindow(of other: NSRunningApplication) -> Bool {
+        guard let url = other.bundleURL else { return false }
+        let opened = OSAllocatedUnfairLock<pid_t?>(initialState: nil)
+        let done = DispatchSemaphore(value: 0)
+        NSWorkspace.shared.openApplication(at: url, configuration: .init()) { app, _ in
+            let processID = app?.processIdentifier
+            opened.withLock { $0 = processID }
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 5)   // the request would end with this copy
+        return opened.withLock { $0 } == other.processIdentifier
+    }
+
+    /// `isTerminated` needs the main run loop, which does not run yet.
+    private static func isRunning(_ app: NSRunningApplication) -> Bool { kill(app.processIdentifier, 0) == 0 }
 
     /// Other users' apps are not listed.
     private static func earlier() -> NSRunningApplication? {

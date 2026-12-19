@@ -4,11 +4,18 @@ import SwiftUI
 
 /// The popup of the menu bar item.
 struct MenuBarPanel: View {
-    let mac: MacMonitor
+    let model: AppModel
     let show: (AppWindow) -> Void
+
+    private var mac: MacMonitor { model.mac }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            // Many will only ever look here.
+            if let text = model.recordingProblem {
+                WarningLabel(text: text).fixedSize(horizontal: false, vertical: true)
+                Divider()
+            }
             BatteryValues(mac: mac) {
                 if let condition = mac.condition { row("배터리 상태", Formatting.condition(condition)) }
                 if let percent = mac.battery?.chargePercent { row("충전량", Formatting.percent(Double(percent))) }
