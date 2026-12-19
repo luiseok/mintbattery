@@ -182,11 +182,7 @@ import Observation
                     osHealthSchedule.failed(at: now)
                 }
             }
-            if health?.origin != .os {
-                health = reading.estimatedHealthPercent.map {
-                    HealthValue(percent: $0, origin: .estimated, checkedAt: now)
-                }
-            }
+            health = .reported(health, orEstimatedFrom: reading, at: now)
 
             if let lastAttempt { reading.add(lastAttempt.values, readAt: lastAttempt.at) }
             if let measurement = BatteryMeasurement(reading, of: identity, at: now, app: app) {
@@ -208,20 +204,13 @@ import Observation
 
     /// Makes the OS health due when the battery was replaced or went through a cycle.
     private func noteChanges(in reading: BatteryReading) {
-        if Self.isChange(reading.batterySerial, from: &batterySerial) {
+        if isChange(reading.batterySerial, from: &batterySerial) {
             osHealth = nil
             health = nil
             osCondition = nil
             lastAttempt = nil
             osHealthSchedule = Schedule()
         }
-        if Self.isChange(reading.cycleCount, from: &cycleCount) { osHealthSchedule = Schedule() }
-    }
-
-    /// Whether a value differs from the last known one. A value that could not be read does not.
-    private static func isChange<T: Equatable>(_ new: T?, from known: inout T?) -> Bool {
-        guard let new else { return false }
-        defer { known = new }
-        return known != nil && known != new
+        if isChange(reading.cycleCount, from: &cycleCount) { osHealthSchedule = Schedule() }
     }
 }
