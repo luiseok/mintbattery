@@ -59,15 +59,16 @@ public final class HistoryStore: Sendable {
             try db.execute(
                 sql: """
                     INSERT INTO battery_measurements (
-                        id, device_id, measured_at, cycle_count, os_health_percent, estimated_health_percent,
-                        full_charge_capacity_mah, nominal_capacity_mah, design_capacity_mah, battery_serial,
+                        id, device_id, measured_at, cycle_count, os_health_percent, os_condition,
+                        estimated_health_percent, full_charge_capacity_mah, nominal_capacity_mah,
+                        design_capacity_mah, battery_serial,
                         source, os_version, app_version)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     UUID().uuidString, deviceID, now.unixMilliseconds, reading.cycleCount, reading.osHealthPercent,
-                    reading.estimatedHealthPercent, reading.fullChargeCapacityMAh, reading.nominalCapacityMAh,
-                    reading.designCapacityMAh, reading.batterySerial, reading.source.rawValue,
+                    reading.osCondition?.rawValue, reading.estimatedHealthPercent, reading.fullChargeCapacityMAh,
+                    reading.nominalCapacityMAh, reading.designCapacityMAh, reading.batterySerial, reading.source.rawValue,
                     Self.osVersion(d), appVersion,
                 ])
             try Self.markSeen(deviceID: deviceID, at: now, in: db)
@@ -164,14 +165,16 @@ public final class HistoryStore: Sendable {
             db,
             sql: """
                 SELECT measured_at, \(lastRead("cycle_count")), \(lastRead("os_health_percent")),
-                    \(lastRead("battery_serial"))
+                    \(lastRead("os_condition")), \(lastRead("battery_serial"))
                 FROM battery_measurements WHERE device_id = :device ORDER BY seq DESC LIMIT 1
                 """,
             arguments: ["device": deviceID, "start": try firstRowOfLatestBattery(deviceID: deviceID, in: db)]
         ).map { row in
             LastKnownBattery(
                 measuredAt: Date(unixMilliseconds: row["measured_at"]), cycleCount: row["cycle_count"],
-                osHealthPercent: row["os_health_percent"], batterySerial: row["battery_serial"])
+                osHealthPercent: row["os_health_percent"],
+                osCondition: (row["os_condition"] as String?).flatMap(BatteryCondition.init(rawValue:)),
+                batterySerial: row["battery_serial"])
         }
     }
 

@@ -28,12 +28,12 @@ struct ThisMacTests {
     /// Run with MB_LIVE=1 to compare against System Settings > Battery.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MB_LIVE"] == "1"))
     func liveReading() async throws {
-        let health = await SystemProfilerHealthReader().readPercent()
+        let health = await SystemProfilerHealthReader().readHealth()
         let reading = try #require(MacBatteryReader().read())
-        let percent = try #require(health)
+        let percent = try #require(health.percent)
         #expect((1...100).contains(percent))
         #expect((reading.cycleCount ?? -1) >= 0)
-        print("osHealthPercent=\(percent) cycleCount=\(reading.cycleCount.map(String.init) ?? "nil")")
+        print("osHealthPercent=\(percent) condition=\(health.condition?.rawValue ?? "nil") cycleCount=\(reading.cycleCount.map(String.init) ?? "nil")")
         // A virtual Mac has no SMART data, so the SSD is optional here.
         if let ssd = InternalStorageReader().read() {
             print("ssd percentageUsed=\(ssd.percentageUsed) terabytesWritten=\(Double(ssd.bytesWritten) / 1e12) powerCycles=\(ssd.powerCycles) powerOnHours=\(ssd.powerOnHours)")

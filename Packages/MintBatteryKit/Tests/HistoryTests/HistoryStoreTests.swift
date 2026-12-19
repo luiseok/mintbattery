@@ -53,7 +53,7 @@ struct HistoryStoreTests {
         let measurement = try #require(measurements.first)
         #expect(measurements == [BatteryMeasurement(
             id: measurement.id, deviceID: device.id, measuredAt: start, cycleCount: 109, osHealthPercent: 92,
-            estimatedHealthPercent: 5_545.0 / 6_249 * 100, fullChargeCapacityMAh: 5_545,
+            osCondition: .normal, estimatedHealthPercent: 5_545.0 / 6_249 * 100, fullChargeCapacityMAh: 5_545,
             nominalCapacityMAh: 5_800, designCapacityMAh: 6_249, batterySerial: "TESTBATTERY01",
             source: .macLocal, osVersion: "27.3.0", appVersion: "1.0.0")])
 
@@ -77,7 +77,7 @@ struct HistoryStoreTests {
         let measurement = try #require(try store.batteryHistory(deviceID: device.id).first)
         #expect(measurement == BatteryMeasurement(
             id: measurement.id, deviceID: device.id, measuredAt: start, cycleCount: 7, osHealthPercent: nil,
-            estimatedHealthPercent: nil, fullChargeCapacityMAh: nil, nominalCapacityMAh: nil, designCapacityMAh: nil,
+            osCondition: nil, estimatedHealthPercent: nil, fullChargeCapacityMAh: nil, nominalCapacityMAh: nil, designCapacityMAh: nil,
             batterySerial: nil, source: .usbIOS, osVersion: "27.0", appVersion: "1.0.0"))
         let storage = try #require(try store.storageHistory(deviceID: device.id).first)
         #expect(storage.reading.model == nil && storage.reading.manufacturer == nil)
@@ -210,6 +210,33 @@ struct HistoryStoreTests {
         #expect(try store.recordBattery(oldUnread, of: Sample.mac(), at: after(240)))
         #expect(try store.lastKnownOSHealth(of: Sample.mac(), batterySerial: nil) == nil)
         #expect(try store.recordBattery(old, of: Sample.mac(), at: after(300)))
+    }
+
+    @Test func conditionChangesAreRecordedPerBattery() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        func record(_ serial: String, _ condition: BatteryCondition?, at seconds: TimeInterval) throws -> Bool {
+            try store.recordBattery(
+                Sample.battery { $0.batterySerial = serial; $0.osCondition = condition }, of: Sample.mac(), at: after(seconds))
+        }
+        #expect(try record("TESTBATTERY01", .serviceRecommended, at: 0))
+        #expect(try !record("TESTBATTERY01", .serviceRecommended, at: 60))
+        #expect(try !record("TESTBATTERY01", nil, at: 120))             // unread is not a change
+        // The old battery's condition must not hide the new battery's first one, even if equal.
+        #expect(try record("TESTBATTERY02", nil, at: 180))
+        #expect(try record("TESTBATTERY02", .serviceRecommended, at: 240))
+        #expect(try !record("TESTBATTERY02", .serviceRecommended, at: 300))
+        #expect(try record("TESTBATTERY02", .normal, at: 360))
+        let id = try #require(try store.devices().first).id
+        #expect(try store.batteryHistory(deviceID: id).map(\.osCondition)
+            == [.serviceRecommended, nil, .serviceRecommended, .normal])
+    }
+
+    @Test func conditionMustBeAKnownValue() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        try store.recordBattery(Sample.battery(), of: Sample.mac(), at: start)
+        #expect(throws: (any Error).self) {
+            try store.database.write { try $0.execute(sql: "UPDATE battery_measurements SET os_condition = 'good'") }
+        }
     }
 
     @Test func storedHealthIsNotForAnotherBattery() throws {

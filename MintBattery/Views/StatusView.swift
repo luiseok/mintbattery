@@ -39,6 +39,7 @@ struct StatusView: View {
             if let battery = mac.battery, let full = battery.fullChargeCapacityMAh {
                 ValueRow("측정 용량", Formatting.capacity(full, design: battery.designCapacityMAh))
             }
+            if let condition = mac.condition { ValueRow("배터리 상태", Formatting.condition(condition)) }
         }
     }
 

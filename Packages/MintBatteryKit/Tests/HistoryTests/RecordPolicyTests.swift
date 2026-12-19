@@ -6,7 +6,8 @@ import Testing
 struct RecordPolicyTests {
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
     private var last: LastKnownBattery {
-        LastKnownBattery(measuredAt: start, cycleCount: 109, osHealthPercent: 92, batterySerial: "TESTBATTERY01")
+        LastKnownBattery(measuredAt: start, cycleCount: 109, osHealthPercent: 92, osCondition: .normal,
+            batterySerial: "TESTBATTERY01")
     }
 
     private func records(
@@ -32,6 +33,7 @@ struct RecordPolicyTests {
     @Test func eachTriggerRecords() throws {
         #expect(try records(after: 60) { $0.cycleCount = 110 })
         #expect(try records(after: 60) { $0.osHealthPercent = 91 })
+        #expect(try records(after: 60) { $0.osCondition = .serviceRecommended })
         #expect(try records(after: 60) { $0.batterySerial = "TESTBATTERY02" })
     }
 
@@ -41,6 +43,7 @@ struct RecordPolicyTests {
 
     @Test func nilIsNotAChange() throws {
         #expect(try !records(after: 60) { $0.osHealthPercent = nil })
+        #expect(try !records(after: 60) { $0.osCondition = nil })
         #expect(try !records(after: 60) { $0.cycleCount = nil })
         #expect(try !records(after: 60) { $0.batterySerial = nil })
     }
@@ -48,6 +51,9 @@ struct RecordPolicyTests {
     @Test func firstKnownValueIsAChange() throws {
         var unread = last
         unread.osHealthPercent = nil
+        #expect(try records(after: 60, last: unread))
+        unread = last
+        unread.osCondition = nil
         #expect(try records(after: 60, last: unread))
     }
 
@@ -66,6 +72,7 @@ struct RecordPolicyTests {
         let empty: (inout BatteryReading) -> Void = {
             $0.cycleCount = nil
             $0.osHealthPercent = nil
+            $0.osCondition = nil
             $0.fullChargeCapacityMAh = nil
             $0.nominalCapacityMAh = nil
             $0.designCapacityMAh = nil
@@ -76,7 +83,7 @@ struct RecordPolicyTests {
         #expect(try !records(after: 86_400, empty))
 
         let values: [(inout BatteryReading) -> Void] = [
-            { $0.cycleCount = 0 }, { $0.osHealthPercent = 92 }, { $0.fullChargeCapacityMAh = 5_545 },
+            { $0.cycleCount = 0 }, { $0.osHealthPercent = 92 }, { $0.osCondition = .normal }, { $0.fullChargeCapacityMAh = 5_545 },
             { $0.nominalCapacityMAh = 5_800 }, { $0.designCapacityMAh = 6_249 },
         ]
         for value in values {

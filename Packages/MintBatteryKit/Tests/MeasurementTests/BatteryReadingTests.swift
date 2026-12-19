@@ -92,6 +92,11 @@ private var ios: [String: Any] { [
     #expect(r.source == .usbIOS && r.osHealthPercent == 91)
 }
 
+@Test func theOSConditionIsNotInTheDeviceProperties() throws {
+    #expect(try #require(BatteryReading(macProperties: nested)).osCondition == nil)
+    #expect(try #require(BatteryReading(iosProperties: ios, pack: nil)).osCondition == nil)
+}
+
 @Test func iosRejectsOutOfRangeHealth() throws {
     var p = ios
     var bd = try #require(p["BatteryData"] as? [String: Any])

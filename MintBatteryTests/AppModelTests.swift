@@ -6,7 +6,7 @@ import Testing
 @testable import MintBattery
 
 private struct NoBattery: MacBatteryReading { func read() -> BatteryReading? { nil } }
-private struct NoHealth: OSHealthReading { func readPercent() async -> Int? { nil } }
+private struct NoHealth: OSHealthReading { func readHealth() async -> OSHealthValues { OSHealthValues() } }
 
 /// Holds up the SSD reading until the test ends it.
 private struct HeldStorage: StorageReadingSource {

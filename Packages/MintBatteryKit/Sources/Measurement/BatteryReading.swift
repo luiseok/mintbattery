@@ -11,6 +11,7 @@ public struct BatteryReading: Equatable, Sendable {
     public var batterySerial: String?
     public var cycleCount: Int?
     public var osHealthPercent: Int?
+    public var osCondition: BatteryCondition?   // Mac only; read from system_profiler, not from the device
     public var fullChargeCapacityMAh: Int?   // AppleRawMaxCapacity
     public var nominalCapacityMAh: Int?
     public var designCapacityMAh: Int?

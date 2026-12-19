@@ -3,31 +3,36 @@ import Testing
 @testable import Measurement
 
 struct OSHealthReaderTests {
-    private func json(_ capacity: String?) -> Data {
-        let info = capacity.map { "{\"sppower_battery_health_maximum_capacity\": \"\($0)\"}" } ?? "{}"
-        return Data("{\"SPPowerDataType\": [{\"_name\": \"x\"}, {\"sppower_battery_health_info\": \(info)}]}".utf8)
+    private func json(_ capacity: String?, condition: String? = nil) -> Data {
+        let fields = [
+            capacity.map { "\"sppower_battery_health_maximum_capacity\": \"\($0)\"" },
+            condition.map { "\"sppower_battery_health\": \"\($0)\"" },
+        ].compactMap { $0 }.joined(separator: ", ")
+        return Data("{\"SPPowerDataType\": [{\"_name\": \"x\"}, {\"sppower_battery_health_info\": {\(fields)}}]}".utf8)
     }
 
+    private func percent(_ capacity: String?) -> Int? { SystemProfilerHealthReader.parse(json(capacity)).percent }
+
     @Test func parsesMaximumCapacity() {
-        #expect(SystemProfilerHealthReader.parse(json("92%")) == 92)
-        #expect(SystemProfilerHealthReader.parse(json("92 %")) == 92)
-        #expect(SystemProfilerHealthReader.parse(json("100%")) == 100)
-        #expect(SystemProfilerHealthReader.parse(json("1%")) == 1)
-        #expect(SystemProfilerHealthReader.parse(json(nil)) == nil)
-        #expect(SystemProfilerHealthReader.parse(json("")) == nil)
-        #expect(SystemProfilerHealthReader.parse(json("Unknown")) == nil)
-        #expect(SystemProfilerHealthReader.parse(json("0%")) == nil)
-        #expect(SystemProfilerHealthReader.parse(json("140%")) == nil)
-        #expect(SystemProfilerHealthReader.parse(json("92.5%")) == nil)
-        #expect(SystemProfilerHealthReader.parse(json("-5%")) == nil)
-        #expect(SystemProfilerHealthReader.parse(json("92%%")) == nil)
-        #expect(SystemProfilerHealthReader.parse(json("%92%")) == nil)
-        #expect(SystemProfilerHealthReader.parse(json("9%2")) == nil)
-        #expect(SystemProfilerHealthReader.parse(json("92 percent")) == nil)
-        #expect(SystemProfilerHealthReader.parse(json("%")) == nil)
-        #expect(SystemProfilerHealthReader.parse(json(String(repeating: "9", count: 400) + "%")) == nil)
-        #expect(SystemProfilerHealthReader.parse(Data("not json".utf8)) == nil)
-        #expect(SystemProfilerHealthReader.parse(Data("{\"SPPowerDataType\": 5}".utf8)) == nil)
+        #expect(percent("92%") == 92)
+        #expect(percent("92 %") == 92)
+        #expect(percent("100%") == 100)
+        #expect(percent("1%") == 1)
+        #expect(percent(nil) == nil)
+        #expect(percent("") == nil)
+        #expect(percent("Unknown") == nil)
+        #expect(percent("0%") == nil)
+        #expect(percent("140%") == nil)
+        #expect(percent("92.5%") == nil)
+        #expect(percent("-5%") == nil)
+        #expect(percent("92%%") == nil)
+        #expect(percent("%92%") == nil)
+        #expect(percent("9%2") == nil)
+        #expect(percent("92 percent") == nil)
+        #expect(percent("%") == nil)
+        #expect(percent(String(repeating: "9", count: 400) + "%") == nil)
+        #expect(SystemProfilerHealthReader.parse(Data("not json".utf8)) == .init())
+        #expect(SystemProfilerHealthReader.parse(Data("{\"SPPowerDataType\": 5}".utf8)) == .init())
     }
 
     @Test func parsesLocalizedText() {
@@ -40,7 +45,27 @@ struct OSHealthReaderTests {
             "\u{FF19}\u{FF12}\u{FF05}",         // fullwidth
             "\u{200E}92\u{202F}%\u{200F}",
         ]
-        for text in cases { #expect(SystemProfilerHealthReader.parse(json(text)) == 92, "\(text.unicodeScalars.map(\.value))") }
+        for text in cases { #expect(percent(text) == 92, "\(text.unicodeScalars.map(\.value))") }
+    }
+
+    @Test func parsesTheCondition() {
+        func condition(_ text: String?) -> BatteryCondition? {
+            SystemProfilerHealthReader.parse(json("92%", condition: text)).condition
+        }
+        #expect(condition("Good") == .normal)
+        #expect(condition("Fair") == .serviceRecommended)
+        #expect(condition(nil) == nil)
+        #expect(condition("") == nil)
+        #expect(condition("정상") == nil)          // translated text is not guessed
+        #expect(condition("Gut") == nil)
+        #expect(SystemProfilerHealthReader.parse(json("92%", condition: "Good")) == .init(percent: 92, condition: .normal))
+    }
+
+    @Test func eitherValueMayBeMissing() {
+        #expect(SystemProfilerHealthReader.parse(json(nil, condition: "Good")) == .init(percent: nil, condition: .normal))
+        #expect(SystemProfilerHealthReader.parse(json("garbage", condition: "Fair"))
+            == .init(percent: nil, condition: .serviceRecommended))
+        #expect(SystemProfilerHealthReader.parse(json("92%", condition: "???")) == .init(percent: 92, condition: nil))
     }
 
     @Test func requestsAShorterHelperTimeLimit() {
@@ -59,7 +84,7 @@ struct OSHealthReaderTests {
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker)"], timeout: .milliseconds(200))
         let start = ContinuousClock.now
-        #expect(await reader.readPercent() == nil)
+        #expect(await reader.readHealth() == .init())
         #expect(ContinuousClock.now - start < .seconds(2))
         try await Self.expectGone(marker)
     }
@@ -70,7 +95,7 @@ struct OSHealthReaderTests {
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "trap '' TERM; \(marker); true"], timeout: .milliseconds(200))
         let start = ContinuousClock.now
-        #expect(await reader.readPercent() == nil)
+        #expect(await reader.readHealth() == .init())
         #expect(ContinuousClock.now - start < .seconds(2))
         try await Self.expectGone(marker)
     }
@@ -81,7 +106,7 @@ struct OSHealthReaderTests {
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker) & wait"], timeout: .milliseconds(200))
         let start = ContinuousClock.now
-        #expect(await reader.readPercent() == nil)
+        #expect(await reader.readHealth() == .init())
         #expect(ContinuousClock.now - start < .seconds(2))
         try await Self.expectGone(marker)
     }
@@ -91,7 +116,7 @@ struct OSHealthReaderTests {
         defer { TestProcesses.kill(marker) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker) & trap '' TERM; wait"], timeout: .milliseconds(300))
-        #expect(await reader.readPercent() == nil)
+        #expect(await reader.readHealth() == .init())
         try await Self.expectGone(marker)
     }
 
@@ -101,10 +126,10 @@ struct OSHealthReaderTests {
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker)"], timeout: .seconds(20))
         let start = ContinuousClock.now
-        let task = Task { await reader.readPercent() }
+        let task = Task { await reader.readHealth() }
         try await Task.sleep(for: .milliseconds(200))
         task.cancel()
-        #expect(await task.value == nil)
+        #expect(await task.value == .init())
         #expect(ContinuousClock.now - start < .seconds(2))
         try await Self.expectGone(marker)
     }
@@ -112,20 +137,20 @@ struct OSHealthReaderTests {
     @Test func readsLargeOutputAndParsesIt() async {
         // Output well beyond the pipe buffer must not deadlock the child.
         let script = "printf '{\"SPPowerDataType\":[{\"sppower_battery_health_info\":"
-            + "{\"sppower_battery_health_maximum_capacity\":\"88%%\"},\"pad\":\"'; "
+            + "{\"sppower_battery_health_maximum_capacity\":\"88%%\",\"sppower_battery_health\":\"Good\"},\"pad\":\"'; "
             + "head -c 1000000 /dev/zero | tr '\\0' a; printf '\"}]}'"
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", script], timeout: .seconds(10))
-        #expect(await reader.readPercent() == 88)
+        #expect(await reader.readHealth() == .init(percent: 88, condition: .normal))
     }
 
     @Test func failureYieldsNil() async {
         let missing = SystemProfilerHealthReader(
             executable: "/nonexistent/tool", arguments: [], timeout: .seconds(2))
-        #expect(await missing.readPercent() == nil)
+        #expect(await missing.readHealth() == .init())
         let failing = SystemProfilerHealthReader(
             executable: "/usr/bin/false", arguments: [], timeout: .seconds(2))
-        #expect(await failing.readPercent() == nil)
+        #expect(await failing.readHealth() == .init())
     }
 
     /// Waits up to 2 seconds for no process matching `marker` to exist.

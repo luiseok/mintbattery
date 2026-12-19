@@ -1,8 +1,20 @@
 import Foundation
 
-public protocol OSHealthReading: Sendable { func readPercent() async -> Int? }
+/// What one run of `system_profiler` reports about the battery. Each value that could not be
+/// read is nil.
+public struct OSHealthValues: Equatable, Sendable {
+    public var percent: Int?
+    public var condition: BatteryCondition?
 
-/// Reads the OS-reported maximum capacity from `system_profiler`. Any failure is nil.
+    public init(percent: Int? = nil, condition: BatteryCondition? = nil) {
+        self.percent = percent
+        self.condition = condition
+    }
+}
+
+public protocol OSHealthReading: Sendable { func readHealth() async -> OSHealthValues }
+
+/// Reads the OS-reported maximum capacity and condition from `system_profiler`. Any failure is nil.
 public struct SystemProfilerHealthReader: OSHealthReading {
     private let executable: String
     private let arguments: [String]
@@ -19,8 +31,8 @@ public struct SystemProfilerHealthReader: OSHealthReading {
         self.timeout = timeout
     }
 
-    public func readPercent() async -> Int? {
-        guard let output = await ProcessRunner.run(executable, arguments, timeout: timeout) else { return nil }
+    public func readHealth() async -> OSHealthValues {
+        guard let output = await ProcessRunner.run(executable, arguments, timeout: timeout) else { return OSHealthValues() }
         return Self.parse(output)
     }
 
@@ -31,15 +43,18 @@ public struct SystemProfilerHealthReader: OSHealthReading {
         return ["-timeout", String(max(1, Int(seconds.rounded(.up)) - 1)), "SPPowerDataType", "-json"]
     }
 
-    static func parse(_ json: Data) -> Int? {
+    static func parse(_ json: Data) -> OSHealthValues {
         guard let root = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
-              let items = root["SPPowerDataType"] as? [[String: Any]] else { return nil }
+              let items = root["SPPowerDataType"] as? [[String: Any]] else { return OSHealthValues() }
         for item in items {
-            guard let info = item["sppower_battery_health_info"] as? [String: Any],
-                  let text = info["sppower_battery_health_maximum_capacity"] as? String else { continue }
-            return percent(text)
+            guard let info = item["sppower_battery_health_info"] as? [String: Any] else { continue }
+            // Unlike the percentage, the condition is not formatted for the region: the JSON
+            // holds the untranslated key (Good), while the plain text and the app show a translation.
+            return OSHealthValues(
+                percent: (info["sppower_battery_health_maximum_capacity"] as? String).flatMap(percent),
+                condition: (info["sppower_battery_health"] as? String).flatMap(BatteryCondition.init(systemProfilerText:)))
         }
-        return nil
+        return OSHealthValues()
     }
 
     /// A whole number from 1 to 100 in any decimal script, with at most one percent

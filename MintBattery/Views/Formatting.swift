@@ -48,8 +48,15 @@ enum Formatting {
         switch state {
         case .charging: String(localized: "충전 중")
         case .full: String(localized: "완전 충전")
-        case .pluggedNotCharging: String(localized: "전원 연결됨")
+        case .pluggedNotCharging: String(localized: "전원 연결됨(충전 안 함)")
         case .onBattery: String(localized: "배터리 사용 중")
+        }
+    }
+
+    static func condition(_ condition: BatteryCondition) -> String {
+        switch condition {
+        case .normal: String(localized: "정상")
+        case .serviceRecommended: String(localized: "서비스 권장")
         }
     }
 

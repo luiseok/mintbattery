@@ -21,6 +21,7 @@ public struct BatteryMeasurement: Identifiable, Equatable, Sendable {
     public let measuredAt: Date
     public let cycleCount: Int?
     public let osHealthPercent: Int?
+    public let osCondition: BatteryCondition?
     public let estimatedHealthPercent: Double?
     public let fullChargeCapacityMAh: Int?
     public let nominalCapacityMAh: Int?
@@ -63,6 +64,7 @@ extension BatteryMeasurement {
         measuredAt = Date(unixMilliseconds: row["measured_at"])
         cycleCount = row["cycle_count"]
         osHealthPercent = row["os_health_percent"]
+        osCondition = (row["os_condition"] as String?).flatMap(BatteryCondition.init(rawValue:))
         estimatedHealthPercent = row["estimated_health_percent"]
         fullChargeCapacityMAh = row["full_charge_capacity_mah"]
         nominalCapacityMAh = row["nominal_capacity_mah"]

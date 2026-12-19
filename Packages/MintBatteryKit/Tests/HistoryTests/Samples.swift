@@ -14,6 +14,7 @@ enum Sample {
     static func battery(_ change: (inout BatteryReading) -> Void = { _ in }) throws -> BatteryReading {
         var reading = try #require(BatteryReading(macProperties: macProperties))
         reading.osHealthPercent = 92
+        reading.osCondition = .normal
         change(&reading)
         return reading
     }

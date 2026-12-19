@@ -154,6 +154,74 @@ struct MacMonitorTests {
         #expect(monitor.health == osValue(92, at: after(3_600)))
     }
 
+    // MARK: - Battery condition
+
+    @Test func conditionIsShownAndRecorded() async throws {
+        #expect(monitor.condition == nil)
+        await monitor.tick(now: start)
+        #expect(monitor.condition == .normal)
+        #expect(osHealth.reads == 1)                   // one call gives both values
+        #expect(try batteryRows().map(\.osCondition) == [.normal])
+    }
+
+    @Test func conditionChangeIsRecorded() async throws {
+        await monitor.tick(now: start)
+        osHealth.condition = .serviceRecommended
+        await monitor.tick(now: after(hour))
+        #expect(monitor.condition == .serviceRecommended)
+        #expect(try batteryRows().map(\.osCondition) == [.normal, .serviceRecommended])
+    }
+
+    @Test func failedReadKeepsTheConditionButDoesNotRecordIt() async throws {
+        await monitor.tick(now: start)
+        osHealth.value = nil
+        osHealth.condition = nil
+        await monitor.tick(now: after(hour))
+        #expect(osHealth.reads == 2)
+        #expect(monitor.condition == .normal)
+
+        battery.value = try Self.reading(cycles: 110)
+        await monitor.tick(now: after(hour + 5))
+        #expect(monitor.condition == .normal)
+        #expect(try batteryRows().map(\.osCondition) == [.normal, nil])
+    }
+
+    @Test func conditionWithoutPercentIsKeptButStillFailsTheRead() async throws {
+        osHealth.value = nil
+        await monitor.tick(now: start)
+        #expect(monitor.condition == .normal)
+        #expect(monitor.health == estimated(at: start))
+        let row = try #require(try batteryRows().first)
+        #expect(row.osHealthPercent == nil && row.osCondition == .normal)
+        await monitor.tick(now: after(59))
+        #expect(osHealth.reads == 1)
+        await monitor.tick(now: after(60))              // retried after a minute, as for a failed read
+        #expect(osHealth.reads == 2)
+    }
+
+    @Test func conditionIsForgottenWhenTheSerialChanges() async throws {
+        await monitor.tick(now: start)
+        battery.value = try Self.reading(serial: nil)
+        await monitor.tick(now: after(5))
+        #expect(monitor.condition == .normal)           // an unread serial is not a swap
+        battery.value = try Self.reading(serial: "TESTBATTERY02")
+        osHealth.condition = nil
+        await monitor.tick(now: after(10))
+        #expect(monitor.condition == nil)
+        #expect(try batteryRows().map(\.osCondition) == [.normal, nil])
+    }
+
+    @Test func conditionIsNilWhileTheBatteryCannotBeRead() async throws {
+        await monitor.tick(now: start)
+        battery.value = nil
+        await monitor.tick(now: after(5))
+        #expect(monitor.condition == nil)
+        battery.value = try Self.reading()
+        await monitor.tick(now: after(10))
+        #expect(monitor.condition == .normal)
+        #expect(osHealth.reads == 1)
+    }
+
     @Test func cycleChangeRereadsOSHealth() async throws {
         await monitor.tick(now: start)
         battery.value = try Self.reading(cycles: nil)

@@ -9,6 +9,7 @@ final class FakeReader<Value: Sendable>: Sendable {
         var reads = 0
         var usedMainThread = false
         var gate: Gate?
+        var condition: BatteryCondition? = .normal   // only for the OS health reader
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -20,7 +21,13 @@ final class FakeReader<Value: Sendable>: Sendable {
         set { state.withLock { $0.value = newValue } }
     }
 
-    /// Holds up `readPercent()`.
+    /// What an OS health reader reports besides the percentage.
+    var condition: BatteryCondition? {
+        get { state.withLock { $0.condition } }
+        set { state.withLock { $0.condition = newValue } }
+    }
+
+    /// Holds up `read()` of the OS health reader.
     var gate: Gate? {
         get { state.withLock { $0.gate } }
         set { state.withLock { $0.gate = newValue } }
@@ -42,10 +49,11 @@ extension FakeReader: MacBatteryReading where Value == BatteryReading {}
 extension FakeReader: StorageReadingSource where Value == StorageReading {}
 extension FakeReader: OSHealthReading where Value == Int {
     /// Like the real reader, returns nil when it is cancelled.
-    func readPercent() async -> Int? {
+    func readHealth() async -> OSHealthValues {
         let percent = read()
+        let condition = self.condition
         await gate?.pass()
-        return Task.isCancelled ? nil : percent
+        return Task.isCancelled ? OSHealthValues() : OSHealthValues(percent: percent, condition: condition)
     }
 }
 

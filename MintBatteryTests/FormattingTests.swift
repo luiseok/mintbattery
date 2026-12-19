@@ -39,6 +39,16 @@ struct FormattingTests {
         #expect(Formatting.percent(2, locale: korean) == "2%")
     }
 
+    @Test func powerStates() {
+        #expect(Formatting.power(.pluggedNotCharging) == "전원 연결됨(충전 안 함)")
+        #expect(Formatting.power(.onBattery) == "배터리 사용 중")
+    }
+
+    @Test func condition() {
+        #expect(Formatting.condition(.normal) == "정상")
+        #expect(Formatting.condition(.serviceRecommended) == "서비스 권장")
+    }
+
     @Test func capacity() {
         #expect(Formatting.capacity(5_856, design: 6_249, locale: korean) == "5,856 / 6,249 mAh")
         #expect(Formatting.capacity(5_856, design: nil, locale: korean) == "5,856 mAh")

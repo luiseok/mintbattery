@@ -35,6 +35,7 @@ enum Schema {
             measured_at INTEGER NOT NULL,
             cycle_count INTEGER CHECK (cycle_count >= 0),
             os_health_percent INTEGER CHECK (os_health_percent BETWEEN 1 AND 100),
+            os_condition TEXT CHECK (os_condition IN ('normal', 'service_recommended')),
             estimated_health_percent REAL CHECK (estimated_health_percent > 0),
             full_charge_capacity_mah INTEGER CHECK (full_charge_capacity_mah > 0),
             nominal_capacity_mah INTEGER CHECK (nominal_capacity_mah > 0),
