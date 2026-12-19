@@ -66,10 +66,21 @@ struct HistoryView: View {
                     Text("값이 바뀌면 여기에 쌓입니다.").foregroundStyle(.secondary)
                 }
             case .chart(let points):
-                if let times {
+                let summary = series.summaryText(metric, isAfterChange: isAfterChange)
+                let notes = [
+                    points.contains(where: \.isEstimated) ? String(localized: "빈 원은 추정값입니다.") : nil,
+                    series.leavesOutRecords ? String(localized: "시각이 맞지 않는 기록은 표에만 있습니다.") : nil,
+                ].compactMap(\.self)
+                if let times, !points.isEmpty {
                     HistoryChart(
-                        metric: metric, points: points, changes: changes, times: times,
-                        summary: series.summaryText(metric, isAfterChange: isAfterChange))
+                        metric: metric, points: points, changes: changes, times: times, summary: summary,
+                        note: notes.isEmpty ? nil : notes.joined(separator: " "))
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(summary).monospacedDigit()
+                        ForEach(notes, id: \.self) { Text($0) }
+                    }
+                    .foregroundStyle(.secondary)
                 }
             }
         }
@@ -105,12 +116,12 @@ private struct HistoryChart: View {
     let changes: [Date]
     let times: ClosedRange<Date>
     let summary: String
+    let note: String?
 
     var body: some View {
         let values = points.map(\.value)
         ChartRow(
-            metric: metric, summary: summary,
-            note: points.contains(where: \.isEstimated) ? String(localized: "빈 원은 추정값입니다.") : nil,
+            metric: metric, summary: summary, note: note,
             labels: changes.isEmpty ? nil : changes
                 .map { String(localized: "배터리 변경 감지 \(Formatting.recordedAt($0))") }.joined(separator: ", "),
             values: (values.min() ?? 0)...(values.max() ?? 0), times: times, timeMarks: .automatic(desiredCount: 4)
@@ -131,9 +142,11 @@ private struct HistoryChart: View {
                     PointMark(x: .value("시각", point.at), y: .value(metric.title, point.value))
                         .symbol(.circle.strokeBorder(lineWidth: 1.5))
                 } else {
-                    LineMark(
-                        x: .value("시각", point.at), y: .value(metric.title, point.value),
-                        series: .value("선", point.line))
+                    if let line = point.line {
+                        LineMark(
+                            x: .value("시각", point.at), y: .value(metric.title, point.value),
+                            series: .value("선", line))
+                    }
                     if point.isMarked {
                         PointMark(x: .value("시각", point.at), y: .value(metric.title, point.value)).symbolSize(20)
                     }

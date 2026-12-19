@@ -123,8 +123,10 @@ struct HistoryContentTests {
             Battery(day: 2, os: 100, cycles: 1, serial: b), Battery(day: 3, os: 100, cycles: 2),
         ])
         #expect(content.batteryChangedAt == [date(2)])
-        #expect(content.health.state.points.map(\.line) == [0, 0, 1, 1])
-        #expect(content.cycles.state.points.map(\.line) == [0, 0, 1, 1])
+        // The second record may be of either battery, so it is a dot on its own.
+        #expect(content.health.state.points.map(\.line) == [0, nil, 1, 1])
+        #expect(content.cycles.state.points.map(\.line) == [0, nil, 1, 1])
+        #expect(content.cycles.state.points.allSatisfy { $0.isMarked })
     }
 
     @Test func estimatesOfABatteryWithAnOSValueAreLeftOut() {
@@ -181,6 +183,23 @@ struct HistoryContentTests {
         let ahead = content([Battery(day: 90, os: 93)], now: 31)
         #expect(ahead.health.state == .single(.init(id: 0, at: date(90), value: 93)))
         #expect(ahead.batteryTimes == nil)
+    }
+
+    /// Otherwise a chart could contradict the summary above it without a word.
+    @Test func recordsLeftOutOfAChartAreMentioned() {
+        let wrong = content([Battery(day: 0, os: 93), Battery(day: -9, os: 92), Battery(day: 1, os: 92)], ssd: [(0, 5), (1, 6)])
+        #expect(wrong.health.leavesOutRecords && !wrong.bytesWritten.leavesOutRecords)
+        #expect(wrong.cycles.state == .empty && !wrong.cycles.leavesOutRecords)
+    }
+
+    /// "The only record" would be wrong, and would hide the change of battery.
+    @Test func severalRecordsAreNeverShownAsTheOnlyOne() {
+        let change = content([Battery(day: 0, os: 81, serial: a), Battery(day: -9_000, os: 100, serial: b)])
+        #expect(change.health.state.points.map(\.value) == [100])
+        #expect(text(change.health, of: change) == "현재 배터리: 최근 100%, 최소 100%, 최대 100%")
+        let ahead = content([Battery(day: 90, os: 93), Battery(day: 91, os: 92)], now: 31)
+        #expect(ahead.health.state == .chart([]))
+        #expect(text(ahead.health, of: ahead) == "최근 92%, 최소 92%, 최대 93%")
     }
 
     // MARK: - After a battery change

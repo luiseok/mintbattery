@@ -10,8 +10,9 @@ struct HistoryContent: Equatable, Sendable {
         let at: Date
         let value: Double
         var isEstimated = false
-        /// The battery. Its points are joined by a line unless they are estimates.
-        var line = 0
+        /// The battery. Its points are joined by a line unless they are estimates. Nil if it is
+        /// not known which battery it was.
+        var line: Int? = 0
         /// Whether the line has so few points that each gets a dot. Without dots a straight
         /// line over months would look as if the app had measured all the time.
         var isMarked = false
@@ -28,6 +29,8 @@ struct HistoryContent: Equatable, Sendable {
         let state: ChartState<Point>
         /// Nil if there is no value, or none of the current battery.
         let summary: Summary?
+        /// Whether a record has the value but a time that the chart cannot show.
+        let leavesOutRecords: Bool
 
         func summaryText(_ metric: ChartMetric, isAfterChange: Bool, locale: Locale = .current) -> String {
             guard let summary else {
@@ -95,18 +98,22 @@ struct HistoryContent: Equatable, Sendable {
         var points = values.filter(\.isInChart).map(\.point)
         let sizes = Dictionary(points.map { ($0.line, 1) }, uniquingKeysWith: +)
         for i in points.indices {
-            points[i].isMarked = !points[i].isEstimated && sizes[points[i].line, default: 0] <= 60
+            let line = points[i].line
+            points[i].isMarked = !points[i].isEstimated && (line == nil || sizes[line, default: 0] <= 60)
         }
+        let leavesOutRecords = !values.allSatisfy(\.isInChart)
         guard let latest = current.last, let lowest = current.map(\.value).min(),
               let highest = current.map(\.value).max()
         else {
             // All there is belongs to an earlier battery. A single value would pass for the current one's.
-            return Series(state: points.isEmpty ? .empty : .chart(points), summary: nil)
+            return Series(
+                state: values.isEmpty ? .empty : .chart(points), summary: nil, leavesOutRecords: leavesOutRecords)
         }
         return Series(
-            state: points.count > 1 ? .chart(points) : .single(latest),
+            state: values.count > 1 ? .chart(points) : .single(latest),
             summary: Summary(
-                latest: latest.value, lowest: lowest, highest: highest, isEstimated: latest.isEstimated))
+                latest: latest.value, lowest: lowest, highest: highest, isEstimated: latest.isEstimated),
+            leavesOutRecords: leavesOutRecords)
     }
 
     /// From the first to the last time, and at least an hour, or the labels would all be the same.

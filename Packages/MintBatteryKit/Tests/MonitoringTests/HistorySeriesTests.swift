@@ -56,7 +56,7 @@ struct HistorySeriesTests {
 
     @Test func batteriesAreJudgedOneByOne() {
         let rows = series([
-            Values(os: 81, serial: a), Values(estimate: 99, serial: b), Values(estimate: 98),
+            Values(os: 81, serial: a), Values(estimate: 99, serial: b), Values(estimate: 98, serial: b),
             Values(estimate: 82, serial: a),                         // the first battery is back
         ]).rows
         #expect(rows.map(\.health?.percent) == [81, 99, 98, nil])
@@ -83,9 +83,22 @@ struct HistorySeriesTests {
     @Test func batteryChangeIsFoundAcrossUnreadSerials() {
         #expect(series([Values(), Values(serial: a)]).rows.map(\.battery) == [0, 0])
         let series = series([Values(serial: a), Values(), Values(serial: b), Values(serial: a)])
-        #expect(series.rows.map(\.battery) == [0, 0, 1, 2])
-        #expect(series.rows.map(\.isOfCurrentBattery) == [true, true, false, true])
+        #expect(series.rows.map(\.battery) == [0, nil, 1, 2])
+        #expect(series.rows.map(\.isOfCurrentBattery) == [true, false, false, true])
         #expect(series.batteryChangedAt == [day(2), day(3)])
+    }
+
+    /// It may already be the new battery, whose values must not pass for those of the old one.
+    @Test func recordsBetweenTwoBatteriesBelongToNeither() {
+        let rows = series([
+            Values(estimate: 81, serial: a), Values(os: 100), Values(estimate: 99), Values(estimate: 98, serial: b),
+        ]).rows
+        #expect(rows.map(\.battery) == [0, nil, nil, 1])
+        #expect(rows.map(\.startsBattery) == [false, false, false, true])
+        #expect(rows.map(\.health) == [
+            .init(percent: 81, isEstimated: true), .init(percent: 100, isEstimated: false), nil,
+            .init(percent: 98, isEstimated: true),
+        ])
     }
 
     // MARK: - Wrong clocks
