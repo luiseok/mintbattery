@@ -86,7 +86,7 @@ public struct DeviceIdentity: Equatable, Sendable {
         return values?.volumeTotalCapacity.flatMap { $0 > 0 ? Int64($0) : nil }
     }
 
-    private static func nonBlank(_ text: String) -> String? {
+    static func nonBlank(_ text: String) -> String? {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 }

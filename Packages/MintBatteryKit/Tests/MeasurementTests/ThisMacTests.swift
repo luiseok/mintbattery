@@ -6,12 +6,17 @@ struct ThisMacTests {
     @Test func thisMacHasModelAndChip() {
         let mac = DeviceIdentity.thisMac()
         #expect(mac.kind == .mac)
-        #expect(mac.hardwareModel.hasPrefix("Mac"))
+        #expect(mac.hardwareModel.contains("Mac"))   // "VirtualMac2,1" on a hosted runner
         #expect(mac.chip?.isEmpty == false)
         #expect((mac.memoryBytes ?? 0) > 0)
         #expect((mac.storageBytes ?? 0) > 0)
         #expect(!mac.osVersion.isEmpty)
-        #expect(mac.serial?.trimmingCharacters(in: .whitespaces).isEmpty != true)
+    }
+
+    @Test func blankTextIsNil() {
+        #expect(DeviceIdentity.nonBlank("") == nil)
+        #expect(DeviceIdentity.nonBlank(" \n\t") == nil)
+        #expect(DeviceIdentity.nonBlank("TESTDEVICE01") == "TESTDEVICE01")
     }
 
     @Test func macBatteryReaderConformsAndDoesNotCrash() {

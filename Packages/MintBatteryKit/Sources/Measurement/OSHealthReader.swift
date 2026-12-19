@@ -9,7 +9,7 @@ public struct SystemProfilerHealthReader: OSHealthReading {
     private let timeout: Duration
 
     public init(timeout: Duration = .seconds(10)) {
-        self.init(executable: "/usr/sbin/system_profiler", arguments: ["SPPowerDataType", "-json"], timeout: timeout)
+        self.init(executable: "/usr/sbin/system_profiler", arguments: Self.arguments(timeout: timeout), timeout: timeout)
     }
 
     /// Lets tests substitute the executable.
@@ -24,6 +24,13 @@ public struct SystemProfilerHealthReader: OSHealthReading {
         return Self.parse(output)
     }
 
+    /// Asks system_profiler to stop gathering a second before our own limit, so its
+    /// helper process ends by itself (at least one second).
+    static func arguments(timeout: Duration) -> [String] {
+        let seconds = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
+        return ["-timeout", String(max(1, Int(seconds.rounded(.up)) - 1)), "SPPowerDataType", "-json"]
+    }
+
     static func parse(_ json: Data) -> Int? {
         guard let root = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
               let items = root["SPPowerDataType"] as? [[String: Any]] else { return nil }
@@ -35,13 +42,26 @@ public struct SystemProfilerHealthReader: OSHealthReading {
         return nil
     }
 
-    /// A whole number from 1 to 100 with an optional space and percent sign.
+    /// A whole number from 1 to 100 in any decimal script, with at most one percent
+    /// sign (U+0025, U+066A, U+FF05) before or after it. Whitespace and format marks
+    /// are ignored, since `system_profiler` formats the text for the user's region.
     private static func percent(_ text: String) -> Int? {
-        var digits = Substring(text)
-        if digits.hasSuffix("%") { digits = digits.dropLast() }
-        if digits.hasSuffix(" ") { digits = digits.dropLast() }
-        guard !digits.isEmpty, digits.allSatisfy({ $0 >= "0" && $0 <= "9" }),
-              let value = Int(digits), (1...100).contains(value) else { return nil }
-        return value
+        let percentSigns: Set<UInt32> = [0x25, 0x66A, 0xFF05]
+        var value = 0, digitCount = 0, signCount = 0, signAfterDigits = false
+        for scalar in text.unicodeScalars {
+            if scalar.properties.isWhitespace || scalar.properties.generalCategory == .format { continue }
+            if percentSigns.contains(scalar.value) {
+                signCount += 1
+                signAfterDigits = digitCount > 0
+            } else if scalar.properties.numericType == .decimal, let digit = scalar.properties.numericValue {
+                if signAfterDigits { return nil }   // "9%2"
+                digitCount += 1
+                value = value * 10 + Int(digit)
+                if value > 100 { return nil }       // also keeps long digit strings from overflowing
+            } else {
+                return nil
+            }
+        }
+        return digitCount > 0 && signCount <= 1 && value >= 1 ? value : nil
     }
 }
