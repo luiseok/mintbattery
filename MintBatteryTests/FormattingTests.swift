@@ -40,7 +40,8 @@ struct FormattingTests {
     }
 
     @Test func powerStates() {
-        #expect(Formatting.power(.pluggedNotCharging) == "전원 연결됨(충전 안 함)")
+        #expect(Formatting.power(.full) == "완전 충전됨")
+        #expect(Formatting.power(.pluggedNotCharging) == "전원 연결됨 (충전 안 됨)")
         #expect(Formatting.power(.onBattery) == "배터리 사용 중")
     }
 

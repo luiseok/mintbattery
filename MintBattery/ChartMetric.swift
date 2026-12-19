@@ -25,9 +25,9 @@ enum ChartMetric {
 
     var title: String {
         switch self {
-        case .health: String(localized: "성능 상태")
-        case .cycles: String(localized: "사이클")
-        case .bytesWritten: String(localized: "SSD 쓴 양")
+        case .health: String(localized: "성능 최대치")
+        case .cycles: String(localized: "사이클 수")
+        case .bytesWritten: String(localized: "SSD 누적 쓰기량")
         case .voltage: String(localized: "전압")
         case .current: String(localized: "전류")
         case .charge: String(localized: "충전량")

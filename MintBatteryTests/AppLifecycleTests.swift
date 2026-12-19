@@ -80,7 +80,7 @@ struct LifecycleRulesTests {
         }
         #expect(
             description(Set(MenuBarItem.allCases), try battery())
-                == "민트배터리, 충전량 85%, 성능 상태 92%, 사이클 109회")
+                == "민트배터리, 충전량 85%, 성능 최대치 92%, 사이클 수 109회")
         #expect(description([.charge], nil) == "민트배터리")
     }
 }

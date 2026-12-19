@@ -62,13 +62,13 @@ struct HistoryView: View {
             case .single(let point):
                 VStack(alignment: .leading, spacing: 2) {
                     SingleValue(title: metric.title, text: metric.text(point.value, isEstimated: point.isEstimated))
-                    Text("값이 바뀌면 여기에 쌓입니다.").foregroundStyle(.secondary)
+                    Text("기록이 더 쌓이면 그래프가 표시됩니다.").foregroundStyle(.secondary)
                 }
             case .chart(let points):
                 let summary = series.summaryText(metric, isAfterChange: isAfterChange)
                 let notes = [
-                    points.contains(where: \.isEstimated) ? String(localized: "빈 원은 추정값입니다.") : nil,
-                    series.leavesOutRecords ? String(localized: "시각이 맞지 않는 기록은 표에만 있습니다.") : nil,
+                    points.contains(where: \.isEstimated) ? String(localized: "속이 빈 원은 추정값입니다.") : nil,
+                    series.leavesOutRecords ? String(localized: "측정 시각이 맞지 않는 기록은 아래 표에만 표시됩니다.") : nil,
                 ].compactMap(\.self)
                 if let times, !points.isEmpty {
                     HistoryChart(
@@ -88,7 +88,7 @@ struct HistoryView: View {
     private func batteryTable(_ rows: [HistorySeries.Row]) -> some View {
         RecordTable(
             title: "배터리",
-            columns: [String(localized: "성능 상태"), String(localized: "사이클"), String(localized: "배터리 상태")],
+            columns: [String(localized: "성능 최대치"), String(localized: "사이클 수"), String(localized: "배터리 상태")],
             records: rows, time: \.record.measuredAt, isAfterChange: \.startsBattery
         ) { row in
             [
@@ -101,7 +101,7 @@ struct HistoryView: View {
 
     private func storageTable(_ rows: [StorageMeasurement]) -> some View {
         RecordTable(
-            title: "SSD", columns: [String(localized: "쓴 양"), String(localized: "사용률")],
+            title: "SSD", columns: [String(localized: "누적 쓰기량"), String(localized: "수명 사용률")],
             records: rows, time: \.measuredAt
         ) { row in
             [Formatting.bytes(row.reading.bytesWritten), Formatting.percent(Double(row.reading.percentageUsed))]
@@ -122,7 +122,7 @@ private struct HistoryChart: View {
         ChartRow(
             metric: metric, summary: summary, note: note,
             labels: changes.isEmpty ? nil : changes
-                .map { String(localized: "배터리 변경 감지 \(Formatting.recordedAt($0))") }.joined(separator: ", "),
+                .map { String(localized: "배터리 교체 감지: \(Formatting.recordedAt($0))") }.joined(separator: ", "),
             values: (values.min() ?? 0)...(values.max() ?? 0), times: times, timeMarks: .automatic(desiredCount: 4)
         ) {
             ForEach(changes.indices, id: \.self) { number in
@@ -133,7 +133,7 @@ private struct HistoryChart: View {
                         position: .top, spacing: 2,
                         overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
                     ) {
-                        Text("배터리 변경 감지").font(.caption).foregroundStyle(.secondary)
+                        Text("배터리 교체 감지").font(.caption).foregroundStyle(.secondary)
                     }
             }
             ForEach(points) { point in
@@ -170,14 +170,14 @@ private struct RecordTable<Record: Identifiable>: View {
 
     var body: some View {
         Section(title) {
-            line(String(localized: "시각"), columns)
+            line(String(localized: "측정 일시"), columns)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)   // every row names its values
             ForEach(records.prefix(limit)) { record in
                 row(Formatting.recordedAt(record[keyPath: time]), values(record))
                 // Between this record and the older one below it.
                 if let isAfterChange, record[keyPath: isAfterChange] {
-                    Text("배터리 변경 감지").foregroundStyle(.secondary)
+                    Text("배터리 교체 감지").foregroundStyle(.secondary)
                 }
             }
             if records.count > limit { Button("이전 기록 더 보기") { limit += 200 } }

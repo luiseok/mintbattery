@@ -28,7 +28,7 @@ struct AnalysisView: View {
                 .pickerStyle(.segmented)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("앱이 실행 중일 때만 기록됩니다.")
-                    Text("선은 평균, 띠는 최소와 최대입니다.")
+                    Text("실선은 평균값, 음영 영역은 최솟값과 최댓값 범위입니다.")
                 }
                 .foregroundStyle(.secondary)
             }
@@ -38,7 +38,7 @@ struct AnalysisView: View {
             case .loaded(let content):
                 Group {
                     section(.voltage, content.voltage, in: content)
-                    section(.current, content.current, in: content, note: String(localized: "0보다 크면 충전, 작으면 방전입니다."))
+                    section(.current, content.current, in: content, note: String(localized: "0보다 크면 충전 중, 작으면 방전 중입니다."))
                     section(.charge, content.charge, in: content)
                 }
                 .opacity(content.period == model.analysisPeriod ? 1 : 0.5)

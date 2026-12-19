@@ -20,7 +20,7 @@ struct ReadFailure: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Text("기록을 읽을 수 없습니다.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text("기록을 불러올 수 없습니다.").foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button("다시 시도", action: retry)
         }
         .padding(20)

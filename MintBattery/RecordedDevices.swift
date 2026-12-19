@@ -17,7 +17,7 @@ import Observation
         var confirmationMessage: String {
             let consequence = String(localized: "이 기기의 기록을 모두 삭제합니다. 삭제한 기록은 되돌릴 수 없습니다.")
             guard isThisMac else { return consequence }
-            return consequence + " " + String(localized: "앱은 계속 측정하며 새 기록을 시작합니다.")
+            return consequence + " " + String(localized: "삭제 후에도 측정을 계속하며 새 기록을 시작합니다.")
         }
     }
 

@@ -69,7 +69,7 @@ struct SettingsView: View {
     @ViewBuilder private var menuBar: some View {
         Toggle(isOn: Binding { settings.showsMenuBarItem } set: { showMenuBarItem($0) }) {
             Text("메뉴 막대에 표시")
-            Text("끄면 로그인 시 자동 실행도 꺼지고, 창을 모두 닫을 때 앱이 종료됩니다.")
+            Text("이 옵션을 끄면 로그인 시 자동 실행도 해제되며, 창을 모두 닫을 때 앱이 종료됩니다.")
         }
         if model.mac.hasBattery != false {   // without a battery there is only the icon
             LabeledContent("아이콘 옆에 표시할 항목") {
@@ -101,7 +101,7 @@ private struct DeviceList: View {
     var body: some View {
         switch devices.query.state {
         case .loading: ProgressView().controlSize(.small)
-        case .failed: Text("기록을 읽을 수 없습니다.").foregroundStyle(.secondary)
+        case .failed: Text("기록을 불러올 수 없습니다.").foregroundStyle(.secondary)
         case .loaded(let list):
             if list.isEmpty { Text("아직 기록이 없습니다.").foregroundStyle(.secondary) }
             ForEach(list) { row($0) }
@@ -117,7 +117,7 @@ private struct DeviceList: View {
         } label: {
             Text(device.name)
             if device.isThisMac { Text("이 Mac") }
-            Text("마지막 확인 \(Formatting.recordedAt(device.lastSeenAt))")
+            Text("마지막 확인: \(Formatting.recordedAt(device.lastSeenAt))")
         }
     }
 }
@@ -148,7 +148,7 @@ private struct LicenseText: View {
 extension LaunchAtLogin.Problem {
     fileprivate var text: LocalizedStringKey {
         switch self {
-        case .needsApproval: "로그인할 때 실행하려면 시스템 설정에서 허용해야 합니다."
+        case .needsApproval: "로그인 시 자동 실행을 사용하려면 시스템 설정에서 허용해야 합니다."
         case .cannotTurnOn: "로그인 시 자동 실행을 켤 수 없습니다."
         case .cannotTurnOff: "로그인 시 자동 실행을 끌 수 없습니다."
         }
@@ -159,7 +159,7 @@ extension RecordedDevices.Problem {
     fileprivate var text: LocalizedStringKey {
         switch self {
         case .notDeleted: "기록을 삭제하지 못했습니다."
-        case .notCleaned: "기록은 삭제했지만 파일 정리를 마치지 못했습니다. 앱을 다시 실행하면 정리합니다."
+        case .notCleaned: "기록은 삭제했지만 파일 정리를 마치지 못했습니다. 앱을 다시 실행하면 정리됩니다."
         }
     }
 }

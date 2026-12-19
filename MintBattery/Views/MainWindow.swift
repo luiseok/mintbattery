@@ -65,19 +65,19 @@ extension AppModel {
 }
 
 extension AppModel.StoreState {
-    @MainActor fileprivate static let cannotSave: LocalizedStringKey = "기록을 저장할 수 없습니다. 측정은 계속됩니다."
+    @MainActor fileprivate static let cannotSave: LocalizedStringKey = "기록을 저장할 수 없습니다. 상태 측정은 계속 진행됩니다."
 
     @MainActor fileprivate var notice: LocalizedStringKey? {
         switch self {
         case .ready: nil
-        case .newerVersion: "더 새로운 버전에서 만든 기록입니다. 앱을 업데이트하십시오."
+        case .newerVersion: "상위 버전에서 저장된 기록입니다. 앱을 업데이트하세요."
         case .unavailable: Self.cannotSave
         }
     }
 
     /// Instead of what the store would have given.
     @MainActor var tabText: LocalizedStringKey? {
-        self == .unavailable ? "기록을 열 수 없습니다. 측정은 계속됩니다." : notice
+        self == .unavailable ? "기록을 불러올 수 없습니다. 상태 측정은 계속 진행됩니다." : notice
     }
 }
 

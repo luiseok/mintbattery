@@ -26,7 +26,7 @@ struct StatusView: View {
     private var battery: some View {
         BatteryValues(mac: mac) {
             if let battery = mac.battery, let full = battery.fullChargeCapacityMAh {
-                ValueRow("측정 용량", Formatting.capacity(full, design: battery.designCapacityMAh))
+                ValueRow("최대 충전 용량", Formatting.capacity(full, design: battery.designCapacityMAh))
             }
             if let condition = mac.condition { ValueRow("배터리 상태", Formatting.condition(condition)) }
         }
@@ -39,12 +39,12 @@ struct StatusView: View {
 
     @ViewBuilder private var storage: some View {
         if let storage = mac.storage {
-            ValueRow("사용률", Formatting.percent(Double(storage.percentageUsed)))
-            ValueRow("쓴 양", Formatting.bytes(storage.bytesWritten))
-            ValueRow("켜짐", Formatting.hours(Int(storage.powerOnHours)))
-            ValueRow("전원 사이클", Formatting.times(Int(storage.powerCycles)))
+            ValueRow("수명 사용률", Formatting.percent(Double(storage.percentageUsed)))
+            ValueRow("누적 쓰기량", Formatting.bytes(storage.bytesWritten))
+            ValueRow("누적 사용 시간", Formatting.hours(Int(storage.powerOnHours)))
+            ValueRow("전원 켜짐 횟수", Formatting.times(Int(storage.powerCycles)))
         } else if mac.hasMeasured {
-            Text("SSD 정보를 읽을 수 없습니다.").foregroundStyle(.secondary)
+            Text("SSD 정보를 불러올 수 없습니다.").foregroundStyle(.secondary)
         } else {
             ReadingRow()
         }
@@ -63,7 +63,7 @@ struct StatusView: View {
     private var footer: some View {
         HStack {
             if let health = mac.health {
-                Text("성능 상태 확인 \(Formatting.checkedAt(health.checkedAt, now: .now))")
+                Text("성능 최대치 확인: \(Formatting.checkedAt(health.checkedAt, now: .now))")
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -94,8 +94,8 @@ struct BatteryValues<Details: View>: View {
             // The two values that matter most. They are never hidden, even when unreadable.
             HStack(alignment: .top) {
                 Metric(
-                    title: "성능 상태", value: mac.health.map { Formatting.health($0) }, isReading: !mac.hasMeasured)
-                Metric(title: "사이클", value: mac.battery?.cycleCount.map { Formatting.times($0) })
+                    title: "성능 최대치", value: mac.health.map { Formatting.health($0) }, isReading: !mac.hasMeasured)
+                Metric(title: "사이클 수", value: mac.battery?.cycleCount.map { Formatting.times($0) })
             }
             details
         }
@@ -113,7 +113,7 @@ private struct Metric: View {
             if let value {
                 Text(value).font(.title).monospacedDigit()
             } else {
-                Text(isReading ? "확인 중" : "읽을 수 없음").font(.title2).foregroundStyle(.secondary)
+                Text(isReading ? "확인 중" : "확인할 수 없음").font(.title2).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -162,11 +162,11 @@ private struct SerialRow: View {
                 }
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel("시리얼")
-            .accessibilityValue(isRevealed ? Text(serial) : Text("가려짐"))
-            .accessibilityHint(isRevealed ? "누르면 가립니다." : "누르면 표시합니다.")
+            .accessibilityLabel("일련번호")
+            .accessibilityValue(isRevealed ? Text(serial) : Text("숨겨짐"))
+            .accessibilityHint(isRevealed ? "일련번호를 숨기려면 클릭하세요." : "일련번호를 표시하려면 클릭하세요.")
         } label: {
-            Text("시리얼").accessibilityHidden(true)   // the button has the same label
+            Text("일련번호").accessibilityHidden(true)   // the button has the same label
         }
     }
 }

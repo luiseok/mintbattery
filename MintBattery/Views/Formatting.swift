@@ -66,8 +66,8 @@ enum Formatting {
     static func power(_ state: PowerState) -> String {
         switch state {
         case .charging: String(localized: "충전 중")
-        case .full: String(localized: "완전 충전")
-        case .pluggedNotCharging: String(localized: "전원 연결됨(충전 안 함)")
+        case .full: String(localized: "완전 충전됨")
+        case .pluggedNotCharging: String(localized: "전원 연결됨 (충전 안 됨)")
         case .onBattery: String(localized: "배터리 사용 중")
         }
     }
