@@ -44,8 +44,10 @@ struct Schedule {
         failures = 0
     }
 
-    /// Tries again after 1, 2, 4, 8, ... minutes, at most an hour.
+    /// Tries again after 1, 2, 4, 8, ... minutes, at most an hour. Another failure before that time
+    /// changes nothing.
     mutating func failed(at now: Date) {
+        guard failures == 0 || isDue(at: now) else { return }
         last = (now, min(60 * pow(2, Double(failures)), 3_600))
         failures += 1
     }

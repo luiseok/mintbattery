@@ -185,6 +185,23 @@ struct USBMonitorTests {
         #expect(usb.reads(phone) == 4)
     }
 
+    /// Looking must not put off the next attempt: a short trouble would otherwise cost an hour.
+    @Test func looksDoNotDelayTheNextAttemptToSave() async throws {
+        try plugIn()
+        await monitor.tick(now: start)
+        try store.breakWrites(on: "battery_measurements")
+        usb.answer(phone, .ok(identity(), try reading(cycles: 110)))
+        monitor.isVisible = true
+        for second in 1...8 { await monitor.tick(now: after(Double(second) * 5)) }
+        #expect(usb.reads(phone) == 9)
+        monitor.isVisible = false
+        try store.repairWrites(on: "battery_measurements")
+        await monitor.tick(now: after(60))
+        #expect(usb.reads(phone) == 9)
+        await monitor.tick(now: after(65))              // a minute after the first failure
+        #expect(try rows().map(\.cycleCount) == [109, 110])
+    }
+
     @Test func newHistoryStartsAtOnce() async throws {
         try plugIn()
         await monitor.tick(now: start)
