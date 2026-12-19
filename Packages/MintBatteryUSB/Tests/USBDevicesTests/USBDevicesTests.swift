@@ -1,0 +1,300 @@
+import CUSBBridge
+import Foundation
+import History
+import Measurement
+import Monitoring
+import os
+import Testing
+@testable import USBDevices
+
+private var battery: [String: Any] { [
+    "Serial": "TESTBATTERY01", "CycleCount": 109, "CurrentCapacity": 85,
+    // Registries give negative numbers like this.
+    "Amperage": NSNumber(value: UInt64(bitPattern: -512)),
+    "BatteryData": [
+        "AppleRawMaxCapacity": 2_800, "DesignCapacity": 3_500, "LifetimeData": ["NccpFiltered": 92],
+    ] as [String: Any],
+] }
+private let identity = [
+    "DeviceName": "Test Phone", "ProductType": "iPhone16,1", "ProductVersion": "26.1", "SerialNumber": "TESTDEVICE01",
+]
+
+struct AnswerTests {
+    private func result(_ answer: [String: Any]) -> USBReadResult { DeviceSession.result(of: FakeUSBService.xml(answer)) }
+
+    @Test func normal() throws {
+        guard case .ok(let device, let reading?) = result(["Identity": identity, "Battery": battery]) else {
+            Issue.record("not read")
+            return
+        }
+        #expect(device.kind == .iphone && device.serial == "TESTDEVICE01" && device.osVersion == "26.1")
+        #expect(reading.cycleCount == 109 && reading.osHealthPercent == 92 && reading.source == .usbIOS)
+        #expect(reading.batterySerial == "TESTBATTERY01" && reading.amperageMA == -512)
+    }
+
+    @Test func packFillsTheGaps() {
+        guard case .ok(_, let reading?) = result(
+            ["Identity": identity, "Battery": ["CycleCount": 109], "BatteryPack": battery]) else {
+            Issue.record("not read")
+            return
+        }
+        #expect(reading.osHealthPercent == 92)
+    }
+
+    @Test func noBattery() throws {
+        let device = try #require(DeviceIdentity(iosProperties: identity))
+        #expect(result(["Identity": identity]) == .ok(device, nil))
+        #expect(result(["Identity": identity, "Battery": "none"]) == .ok(device, nil))
+    }
+
+    @Test func brokenAnswersFail() {
+        let whole = FakeUSBService.xml(["Identity": identity, "Battery": battery])
+        for xml in [Data(), whole.prefix(whole.count / 2), Data("<plist>".utf8), FakeUSBService.xml(["a", "b"])] {
+            #expect(DeviceSession.result(of: xml) == .failed)
+        }
+        #expect(result(["Battery": battery]) == .failed)
+        #expect(result(["Identity": "none"]) == .failed)
+    }
+}
+
+/// Runs the C code and the libraries against a made-up service.
+@Suite(.serialized, .timeLimit(.minutes(1)))
+struct FakeServiceTests {
+    private let source = LibimobiledeviceSource()
+    private let service: FakeUSBService
+
+    /// One for all tests, because the subscription to its events lasts as long as the process.
+    private static let shared = Result {
+        _ = environmentAfterFirstCall
+        let service = try FakeUSBService()
+        setenv("USBMUXD_SOCKET_ADDRESS", "UNIX:\(service.path)", 1)
+        return service
+    }
+
+    /// Our first call goes to the real service of this Mac, but only asks for the list.
+    private static let environmentAfterFirstCall: String? = {
+        setenv("USBMUXD_SOCKET_ADDRESS", "UNIX:/nonexistent", 1)
+        var list: UnsafeMutablePointer<mb_usb_attachment_t>?
+        var count = 0
+        _ = mb_usb_list(&list, &count)
+        mb_usb_free(list)
+        return getenv("USBMUXD_SOCKET_ADDRESS").map { String(cString: $0) }
+    }()
+
+    init() throws {
+        service = try Self.shared.get()
+        service.reset()
+    }
+
+    private func device(_ connection: Int = 1, serial: String = "TESTDEVICE01") -> FakeUSBService.Device {
+        var device = FakeUSBService.Device(connection: connection, registry: ["AppleSmartBattery": battery])
+        device.identity["SerialNumber"] = serial
+        return device
+    }
+
+    /// Plugs the device in and reads it once.
+    private func read(_ device: FakeUSBService.Device) async throws -> USBReadResult {
+        service.plugIn("TESTUDID01", device)
+        let session = source.session(for: try #require(await source.attachedDevices()?.first))
+        defer { session.close() }
+        return await session.read()
+    }
+
+    private func cycles(_ result: USBReadResult) -> Int? {
+        if case .ok(_, let reading) = result { reading?.cycleCount } else { nil }
+    }
+
+    /// Returns once `condition` holds. The time limit of the suite ends a wait for nothing.
+    private func until(_ condition: () -> Bool) async throws {
+        while !condition() { try await Task.sleep(for: .milliseconds(2)) }
+    }
+
+    @Test func anotherServerIsNotUsed() { #expect(Self.environmentAfterFirstCall == nil) }
+
+    @Test func listsDevicesWithoutAskingThem() async throws {
+        #expect(await source.attachedDevices() == [])
+        service.plugIn("TESTUDID01", device(7))
+        service.plugIn("TESTUDID02", device(8))
+        let attached = try #require(await source.attachedDevices())
+        #expect(Set(attached) == [
+            USBAttachment(udid: "TESTUDID01", connection: 7), USBAttachment(udid: "TESTUDID02", connection: 8),
+        ])
+        #expect(service.requests.isEmpty)
+        try await until { service.openConnections <= 1 }   // at most the subscription
+    }
+
+    @Test func readsTheBattery() async throws {
+        guard case .ok(let identity, let reading?) = try await read(device()) else {
+            Issue.record("not read")
+            return
+        }
+        #expect(identity == DeviceIdentity(
+            kind: .iphone, serial: "TESTDEVICE01", hardwareModel: "iPhone16,1", deviceName: "Test Phone", osVersion: "26.1"))
+        #expect(reading.osHealthPercent == 92 && reading.cycleCount == 109 && reading.amperageMA == -512)
+        #expect(service.requests.filter { $0 == "StartSession" }.count == 1)
+    }
+
+    @Test func otherEntriesAreTried() async throws {
+        var old = device()
+        old.registry = ["AppleSmartBattery": [:], "AppleARMPMUCharger": battery]
+        #expect(cycles(try await read(old)) == 109)
+        old.registry = ["AppleSmartBattery": ["CycleCount": 5], "AppleSmartBatteryPack": battery]
+        guard case .ok(_, let reading?) = try await read(old) else {
+            Issue.record("not read")
+            return
+        }
+        #expect(reading.cycleCount == 5 && reading.osHealthPercent == 92)
+    }
+
+    @Test func aMissingLevelIsNoProblem() async throws {
+        var other = device()
+        other.raw["IORegistry AppleSmartBattery"] = FakeUSBService.frame(
+            FakeUSBService.xml(["Status": "Success", "Diagnostics": battery]))
+        #expect(cycles(try await read(other)) == 109)
+    }
+
+    @Test func aDeviceWithoutABatteryIsRead() async throws {
+        var other = device()
+        other.registry = [:]
+        guard case .ok(_, nil) = try await read(other) else {
+            Issue.record("not read")
+            return
+        }
+    }
+
+    @Test(arguments: ["PasswordProtected", "InvalidHostID", "UserDeniedPairing", "PairingDialogResponsePending"])
+    func refusalsNeedTrust(error: String) async throws {
+        var locked = device()
+        locked.errors = ["StartSession": error]
+        #expect(try await read(locked) == .needsTrust)
+        locked.errors = ["StartService": error]
+        #expect(try await read(locked) == .needsTrust)
+    }
+
+    /// Without a record of an earlier pairing, the device shows its dialog.
+    @Test func anUnknownDeviceIsAskedForTrust() async throws {
+        var new = device()
+        new.isPaired = false
+        new.identity["DevicePublicKey"] = Data(Self.publicKey.utf8)
+        #expect(try await read(new) == .needsTrust)
+        #expect(service.requests.filter { $0 == "Pair" }.count == 1)
+        #expect(!service.requests.contains("StartSession"))
+    }
+
+    /// Made for this test. Its private half was thrown away.
+    private static let publicKey = """
+        -----BEGIN RSA PUBLIC KEY-----
+        MIGJAoGBAMswAE3X1Na1CuiH2XZHTBRzLNQCjk+QFhkJLyT1rRzinjD62Chp5cWK
+        h7b2gKEYtaRevIeeg6+r2y01rsvsg5rveaqvR4Ve7/j5ZvuJswElodqFMZWJSVVl
+        e6hKwObSuXrmvTME2r1Hb52ezOWkmTyOIiJ8dG/tpR20rEOvOcd3AgMBAAE=
+        -----END RSA PUBLIC KEY-----
+
+        """
+
+    @Test func otherErrorsDoNot() async throws {
+        var broken = device()
+        broken.errors = ["StartSession": "InvalidService"]
+        #expect(try await read(broken) == .failed)
+    }
+
+    /// No answer, or a connection that ends, at any step. Never taken for a missing battery.
+    @Test(arguments: [
+        "QueryType", "StartSession", "GetValue SerialNumber", "StartService", "IORegistry AppleSmartBattery", "Goodbye",
+    ]) func lostConnectionsFail(step: String) async throws {
+        var lost = device()
+        if step == "Goodbye" { lost.registry = [:] }
+        lost.dropped = [step]
+        #expect(try await read(lost) == .failed)
+        #expect(cycles(try await read(device())) == 109)
+    }
+
+    /// Although the device goes on answering: the next reply could belong to this question.
+    @Test(arguments: ["GetValue SerialNumber", "IORegistry AppleSmartBattery"])
+    func brokenRepliesFail(step: String) async throws {
+        let whole = FakeUSBService.xml(["Status": "Success"])
+        let replies = [
+            FakeUSBService.frame(Data()), FakeUSBService.frame(Data("not a property list".utf8)),
+            FakeUSBService.frame(whole.prefix(whole.count / 2)),
+            FakeUSBService.frame(Data("bplist00\u{1}\u{2}\u{3}".utf8)),
+        ]
+        for (number, reply) in replies.enumerated() {
+            var broken = device()
+            broken.raw = [step: reply]
+            #expect(try await read(broken) == .failed, "\(number)")
+        }
+    }
+
+    /// One megabyte is far more than a battery has to say.
+    @Test func tooLongAnswersFail() async throws {
+        var long = device()
+        long.registry["AppleSmartBattery"]?["Padding"] = String(repeating: "X", count: 1_100_000)
+        #expect(try await read(long) == .failed)
+    }
+
+    @Test func aStaleSessionDoesNotReadTheNewConnection() async throws {
+        service.plugIn("TESTUDID01", device(1))
+        let first = source.session(for: USBAttachment(udid: "TESTUDID01", connection: 1))
+        service.plugIn("TESTUDID01", device(2))
+        #expect(await first.read() == .failed)
+        #expect(service.requests.isEmpty)
+        first.close()
+    }
+
+    @Test func aClosedSessionReadsNothing() async throws {
+        service.plugIn("TESTUDID01", device(1))
+        let session = source.session(for: USBAttachment(udid: "TESTUDID01", connection: 1))
+        session.close()
+        #expect(await session.read() == .failed)
+        #expect(service.requests.isEmpty)
+    }
+
+    @Test func changesAreAnnounced() async throws {
+        _ = await source.attachedDevices()
+        try await until { service.isWatched }
+        var changes = source.changes().makeAsyncIterator()
+        service.plugIn("TESTUDID01", device())
+        _ = await changes.next()
+        service.unplug("TESTUDID01")
+        _ = await changes.next()
+    }
+
+    /// With the monitor: the time limit, quick replugging, and one hung device beside another.
+    @Test func aHungDeviceWorksAgainAfterItIsPluggedInAnew() async throws {
+        var hung = device(1)
+        hung.ignored = ["StartSession"]
+        service.plugIn("TESTUDID01", hung)
+        service.plugIn("TESTUDID02", device(2, serial: "TESTDEVICE02"))
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        let monitor = await USBMonitor(
+            source: source, store: store, app: AppVersion(version: "1.0.0", build: "7"), readTimeout: .seconds(2))
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        await monitor.tick(now: start)
+        #expect(await monitor.devices.first { $0.id == "TESTUDID01" }?.state == .unresponsive)
+        #expect(await monitor.devices.first { $0.id == "TESTUDID02" }?.state == .ready)
+
+        // The hung connection stays open meanwhile.
+        service.plugIn("TESTUDID01", device(3))
+        await monitor.tick(now: start.addingTimeInterval(5))
+        #expect(await monitor.devices.first { $0.id == "TESTUDID01" }?.state == .ready)
+        #expect(try store.devices().count == 2)
+    }
+
+    @Test func manyDevicesAreReadAtOnce() async throws {
+        for number in 1...6 { service.plugIn("TESTUDID0\(number)", device(number, serial: "TESTDEVICE0\(number)")) }
+        let attached = try #require(await source.attachedDevices())
+        #expect(attached.count == 6)
+        for _ in 0..<5 {
+            let results = await withTaskGroup(of: USBReadResult.self) { group in
+                for attachment in attached {
+                    let session = source.session(for: attachment)
+                    group.addTask {
+                        defer { session.close() }
+                        return await session.read()
+                    }
+                }
+                return await group.reduce(into: []) { $0.append($1) }
+            }
+            #expect(results.count { cycles($0) == 109 } == 6)
+        }
+    }
+}
