@@ -16,12 +16,13 @@ struct LastKnownStorage {
     var percentageUsed: Int
 }
 
-/// Decides when a reading becomes a permanent record: the first one, a change, or once a day. A
-/// device gets at most 50 battery records a day.
+/// Decides when a reading becomes a permanent record: the first one, a change, or once a day, but
+/// see `maxRecordsWithinADay`.
 /// `last` is what was recorded last, whatever its time.
 enum RecordPolicy {
     static let interval: TimeInterval = 86_400
-    /// Values come from the device. One that keeps changing them must not fill the disk.
+    /// Values come from the device. One that keeps changing them must not fill the disk. The limit
+    /// is for each serial number: it does not stop a device that connects under ever new ones.
     static let maxRecordsWithinADay = 50
 
     /// Capacity in mAh fluctuates on every read, so it is not a reason to record. A reading

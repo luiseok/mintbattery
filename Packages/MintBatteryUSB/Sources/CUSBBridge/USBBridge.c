@@ -10,7 +10,8 @@
 
 static const char *const LABEL = "MintBattery";
 
-// A device answers with some 20 KB. One that sends much more must not cost more than that.
+// A device answers with some 20 KB. Limits what we pass on, not the memory that the libraries need
+// while they receive and parse an answer.
 static const uint32_t MAX_LENGTH = 1024 * 1024;
 
 // From <openssl/crypto.h>, which is not among the headers we build.
@@ -109,7 +110,8 @@ static mb_usb_result_t result_of(lockdownd_error_t error) {
 }
 
 // The library pairs only if this computer has no pair record. If it has one that the device has
-// forgotten, the device is asked here. The record is replaced only after the user agreed.
+// forgotten, the device is asked here. The record is replaced only after the device says that the
+// user agreed.
 static lockdownd_error_t begin_session(idevice_t handle, lockdownd_client_t *lockdown) {
     lockdownd_error_t error = lockdownd_client_new_with_handshake(handle, lockdown, LABEL);
     if (error != LOCKDOWN_E_INVALID_HOST_ID) return error;
