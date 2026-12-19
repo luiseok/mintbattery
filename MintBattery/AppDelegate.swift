@@ -78,7 +78,7 @@ import SwiftUI
             window.title = String(localized: "설정")
             let content = NSHostingView(rootView: SettingsView(
                 model: model, settings: settings, launchAtLogin: launchAtLogin,
-                devices: model.store.map { RecordedDevices(store: $0, mac: model.mac) },
+                devices: model.recorded,
                 showMenuBarItem: { [unowned self] in lifecycle.setMenuBarItem(shown: $0) }))
             content.sizingOptions = [.minSize, .maxSize]
             window.contentView = content

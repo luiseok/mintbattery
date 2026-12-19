@@ -10,6 +10,7 @@
 		4D4200000000000000000001 /* History in Frameworks */ = {isa = PBXBuildFile; productRef = 4D4200000000000000000002 /* History */; };
 		4D4200000000000000000003 /* Measurement in Frameworks */ = {isa = PBXBuildFile; productRef = 4D4200000000000000000004 /* Measurement */; };
 		4D4200000000000000000005 /* Monitoring in Frameworks */ = {isa = PBXBuildFile; productRef = 4D4200000000000000000006 /* Monitoring */; };
+		4D420000000000000000002C /* USBDevices in Frameworks */ = {isa = PBXBuildFile; productRef = 4D420000000000000000002D /* USBDevices */; };
 		4D420000000000000000002A /* THIRD_PARTY_NOTICES.md in Resources */ = {isa = PBXBuildFile; fileRef = 4D420000000000000000002B /* THIRD_PARTY_NOTICES.md */; };
 /* End PBXBuildFile section */
 
@@ -57,6 +58,7 @@
 				4D4200000000000000000001 /* History in Frameworks */,
 				4D4200000000000000000003 /* Measurement in Frameworks */,
 				4D4200000000000000000005 /* Monitoring in Frameworks */,
+				4D420000000000000000002C /* USBDevices in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -111,6 +113,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 4D420000000000000000001A /* Build configuration list for PBXNativeTarget "MintBattery" */;
 			buildPhases = (
+				4D420000000000000000002E /* Check USB Libraries */,
 				4D420000000000000000001B /* Sources */,
 				4D4200000000000000000015 /* Frameworks */,
 				4D420000000000000000001C /* Resources */,
@@ -127,6 +130,7 @@
 				4D4200000000000000000002 /* History */,
 				4D4200000000000000000004 /* Measurement */,
 				4D4200000000000000000006 /* Monitoring */,
+				4D420000000000000000002D /* USBDevices */,
 			);
 			productName = MintBattery;
 			productReference = 4D420000000000000000000A /* MintBattery.app */;
@@ -185,6 +189,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				4D4200000000000000000023 /* XCLocalSwiftPackageReference "Packages/MintBatteryKit" */,
+				4D420000000000000000002F /* XCLocalSwiftPackageReference "Packages/MintBatteryUSB" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 4D4200000000000000000019 /* Products */;
@@ -214,6 +219,27 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		4D420000000000000000002E /* Check USB Libraries */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/Scripts/build-usb-libs.sh",
+				"$(SRCROOT)/Scripts/check-usb-libs.sh",
+				"$(SRCROOT)/Packages/MintBatteryUSB/Vendor",
+			);
+			name = "Check USB Libraries";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SCRIPT_INPUT_FILE_1\" \"$SCRIPT_INPUT_FILE_2\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		4D420000000000000000001B /* Sources */ = {
@@ -320,6 +346,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/MintBatteryKit;
 		};
+		4D420000000000000000002F /* XCLocalSwiftPackageReference "Packages/MintBatteryUSB" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/MintBatteryUSB;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -334,6 +364,10 @@
 		4D4200000000000000000006 /* Monitoring */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Monitoring;
+		};
+		4D420000000000000000002D /* USBDevices */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = USBDevices;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

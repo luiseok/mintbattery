@@ -30,7 +30,7 @@ struct InterpunctTests {
     @Test func noSourceHasOne() throws {
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         var count = 0
-        for folder in ["MintBattery", "Packages/MintBatteryKit/Sources"] {
+        for folder in ["MintBattery", "Packages/MintBatteryKit/Sources", "Packages/MintBatteryUSB/Sources"] {
             let files = try #require(FileManager.default.enumerator(at: root.appending(path: folder), includingPropertiesForKeys: nil))
             for case let file as URL in files where ["swift", "xcstrings"].contains(file.pathExtension) {
                 count += 1

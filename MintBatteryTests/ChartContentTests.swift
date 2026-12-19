@@ -272,7 +272,7 @@ struct HistoryContentTests {
 
     @Test func readsTheRecordsOfTheDevice() throws {
         let store = try HistoryStore.inMemory(appVersion: "1.0.0")
-        #expect(try HistoryContent.read(store, mac, now: start).battery.isEmpty)
+        #expect(try HistoryContent.read(store, .device(mac), now: start).battery.isEmpty)
         var reading = try #require(BatteryReading(macProperties: ["CycleCount": 109]))
         try store.recordBattery(reading, of: mac, at: start)
         reading.cycleCount = 110
@@ -281,13 +281,13 @@ struct HistoryContentTests {
         var other = mac
         other.serial = "TESTDEVICE02"
         try store.recordBattery(reading, of: other, at: start)
-        #expect(try HistoryContent.read(store, mac, now: after(60)).battery.map(\.record.measurement.cycleCount) == [110, 109])
+        #expect(try HistoryContent.read(store, .device(mac), now: after(60)).battery.map(\.record.measurement.cycleCount) == [110, 109])
     }
 
     @Test func unreadableHistoryIsAnError() throws {
         let store = try HistoryStore.inMemory(appVersion: "1.0.0")
         try store.close()
-        #expect(throws: (any Error).self) { try HistoryContent.read(store, mac, now: start) }
+        #expect(throws: (any Error).self) { try HistoryContent.read(store, .device(mac), now: start) }
         #expect(throws: (any Error).self) { try AnalysisContent.read(store, mac, period: .day, now: start) }
     }
 }

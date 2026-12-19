@@ -1,3 +1,5 @@
+import Measurement
+import Monitoring
 import SwiftUI
 
 struct MainWindow: View {
@@ -6,18 +8,13 @@ struct MainWindow: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $model.selection) {
-                Section("이 Mac") {
-                    Text(Formatting.deviceName(model.mac.identity)).tag(SidebarItem.thisMac)
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 150, ideal: 180, max: 260)
+            DeviceList(model: model).navigationSplitViewColumnWidth(min: 150, ideal: 180, max: 260)
         } detail: {
             VStack(spacing: 0) {
                 notice
                 detail
             }
-            .navigationTitle(Formatting.deviceName(model.mac.identity))
+            .navigationTitle(model.title)
             .toolbar {
                 ToolbarItem {
                     Picker("보기", selection: $model.tab) {
@@ -29,6 +26,22 @@ struct MainWindow: View {
         }
         .frame(minWidth: 620, minHeight: 360)   // the history tab beside the widest sidebar needs 605
         .background(WindowProbe.visibility { model.isWindowVisible = $0 })
+        .task(id: recorded) {
+            guard recorded.revision != nil else { return }
+            await model.recorded?.refresh()
+        }
+    }
+
+    /// What decides which devices have records, and which of these are connected.
+    private struct Recorded: Equatable {
+        let revision: Int?
+        let connected: [String: DeviceIdentity?]
+    }
+
+    private var recorded: Recorded {
+        Recorded(
+            revision: model.revisionToShow,
+            connected: Dictionary(uniqueKeysWithValues: model.usb.devices.map { ($0.id, $0.identity) }))
     }
 
     /// The history and the analysis need the store. Without it they say why they are empty.
@@ -37,7 +50,7 @@ struct MainWindow: View {
             StatusView(model: model)
         } else if let store = model.store {
             if model.tab == .history {
-                HistoryView(model: model, store: store)
+                HistoryView(model: model, store: store).id(model.shown)
             } else {
                 AnalysisView(model: model, store: store)
             }
@@ -57,10 +70,34 @@ struct MainWindow: View {
     }
 }
 
+struct DeviceList: View {
+    let model: AppModel
+
+    var body: some View {
+        // A click beside the devices chooses none.
+        List(selection: Binding<SidebarItem?> { model.shown } set: { if let item = $0 { model.selection = item } }) {
+            Section("이 Mac") { row(Formatting.deviceName(model.mac.identity), .thisMac) }
+            if !model.usb.devices.isEmpty {
+                Section("연결된 기기") {
+                    ForEach(model.usb.devices) { row(model.name(of: $0), .connected(udid: $0.id)) }
+                }
+            }
+            if let past = model.recorded?.past, !past.isEmpty {
+                Section("이전 기기") { ForEach(past) { row($0.name, .past($0.id)) } }
+            }
+        }
+    }
+
+    /// A device can have any name, and only the end may tell two of the same model apart.
+    private func row(_ name: String, _ item: SidebarItem) -> some View {
+        Text(name).lineLimit(1).truncationMode(.middle).help(name).tag(item)
+    }
+}
+
 extension AppModel {
     /// Why nothing is recorded at present. Nil if all is well.
     var recordingProblem: LocalizedStringKey? {
-        storeState.notice ?? (mac.isSavingFailing ? StoreState.cannotSave : nil)
+        storeState.notice ?? (mac.isSavingFailing || usb.isSavingFailing ? StoreState.cannotSave : nil)
     }
 }
 

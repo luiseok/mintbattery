@@ -12,6 +12,7 @@ private struct Failed: Error {}
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
     private let store: HistoryStore
     private let mac: MacMonitor
+    private let usb: USBMonitor
     private let thisMac = DeviceIdentity(
         kind: .mac, serial: "TESTDEVICE01", hardwareModel: "Mac15,6", marketingName: "MacBook Pro (14-inch)",
         osVersion: "27.3.0")
@@ -26,6 +27,7 @@ private struct Failed: Error {}
         mac = MacMonitor(
             identity: thisMac, battery: OneBattery(reading: reading), osHealth: NoHealth(), storage: NoStorage(),
             store: store, app: .running)
+        usb = USBMonitor(source: FakePhones(), store: store, app: .running)
     }
 
     /// The list after measuring this Mac once.
@@ -33,26 +35,26 @@ private struct Failed: Error {}
         delete: (@Sendable (UUID) throws -> Void)? = nil
     ) async throws -> (RecordedDevices, [RecordedDevices.Device]) {
         await mac.measureNow(now: start)
-        let devices = RecordedDevices(store: store, mac: mac, delete: delete)
+        let devices = RecordedDevices(store: store, mac: mac, usb: usb, delete: delete)
         await devices.refresh()
-        return (devices, try #require(devices.loaded))
+        return (devices, devices.loaded)
     }
 
     @Test func devicesAreNamedByTheirType() async throws {
         let (_, list) = try await list()
         #expect(list.map(\.isThisMac).filter(\.self).count == 1)
-        #expect(Set(list.map(\.name)) == ["MacBook Pro", "iPhone16,1", "iPhone"])
+        #expect(Set(list.map(\.name)) == ["MacBook Pro", "iPhone 15 Pro", "iPhone"])
         #expect(list.thisMac?.name == "MacBook Pro")
     }
 
     @Test func deletingAnotherDeviceLeavesThisMacAlone() async throws {
         let (devices, before) = try await list()
-        let phone = try #require(before.first { $0.name == "iPhone16,1" })
+        let phone = try #require(before.first { $0.name == "iPhone 15 Pro" })
         let revision = mac.historyRevision
         await devices.delete(phone)
         #expect(devices.problem == nil)
         #expect(!devices.isDeleting)
-        #expect(devices.loaded?.map(\.id) == before.map(\.id).filter { $0 != phone.id })
+        #expect(devices.loaded.map(\.id) == before.map(\.id).filter { $0 != phone.id })
         #expect(mac.historyRevision == revision)
     }
 
@@ -63,7 +65,7 @@ private struct Failed: Error {}
         await devices.delete(old)
         #expect(devices.problem == nil)
         #expect(mac.historyRevision > revision)
-        let new = try #require(devices.loaded?.thisMac)
+        let new = try #require(devices.loaded.thisMac)
         #expect(new.id != old.id)
         #expect(try store.batteryHistory(deviceID: old.id).isEmpty)
         #expect(try store.batteryHistory(deviceID: new.id).count == 1)
@@ -78,7 +80,7 @@ private struct Failed: Error {}
         let old = try #require(before.thisMac)
         await devices.delete(old)
         #expect(devices.problem == .notCleaned)
-        let new = try #require(devices.loaded?.thisMac)
+        let new = try #require(devices.loaded.thisMac)
         #expect(new.id != old.id)
     }
 
@@ -111,20 +113,16 @@ private struct Failed: Error {}
         #expect(!usedMainThread.withLock { $0 })
     }
 
-    @Test func confirmationNamesTheDeviceAndTheConsequences() {
-        func device(isThisMac: Bool) -> RecordedDevices.Device {
-            RecordedDevices.Device(id: UUID(), name: "MacBook Pro", lastSeenAt: start, isThisMac: isThisMac)
-        }
-        #expect(device(isThisMac: true).confirmationTitle.contains("MacBook Pro"))
-        #expect(device(isThisMac: true).confirmationMessage.contains("되돌릴 수 없습니다"))
-        #expect(device(isThisMac: true).confirmationMessage.contains("새 기록을 시작합니다"))
-        #expect(device(isThisMac: false).confirmationMessage.contains("되돌릴 수 없습니다"))
-        #expect(!device(isThisMac: false).confirmationMessage.contains("새 기록을 시작합니다"))
+    @Test func confirmationNamesTheDeviceAndTheConsequences() async throws {
+        let (devices, list) = try await list()
+        let thisMac = try #require(list.thisMac)
+        let phone = try #require(list.first { !$0.isThisMac })
+        #expect(thisMac.confirmationTitle.contains("MacBook Pro"))
+        #expect(devices.confirmationMessage(for: thisMac).contains("되돌릴 수 없습니다"))
+        #expect(devices.confirmationMessage(for: thisMac).contains("새 기록을 시작합니다"))
+        #expect(devices.confirmationMessage(for: phone).contains("되돌릴 수 없습니다"))
+        #expect(!devices.confirmationMessage(for: phone).contains("새 기록을 시작합니다"))
     }
-}
-
-extension RecordedDevices {
-    fileprivate var loaded: [Device]? { if case .loaded(let devices) = query.state { devices } else { nil } }
 }
 
 extension [RecordedDevices.Device] {

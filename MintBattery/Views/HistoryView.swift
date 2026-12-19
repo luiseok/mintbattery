@@ -3,14 +3,20 @@ import History
 import Monitoring
 import SwiftUI
 
-/// How the battery and the SSD changed since the first record.
+/// How the battery and the SSD of the shown device changed since the first record.
 struct HistoryView: View {
     let model: AppModel
     let store: HistoryStore
     @State private var query = Query<HistoryContent>()
 
     private struct Request: Equatable {
+        let source: HistorySource
         let revision, attempt: Int
+    }
+
+    /// Nil while nobody can see it.
+    private var request: Request? {
+        model.revisionToShow.map { Request(source: model.shownHistory, revision: $0, attempt: query.attempt) }
     }
 
     var body: some View {
@@ -21,22 +27,23 @@ struct HistoryView: View {
             case .loaded(let content): form(content)
             }
         }
-        .task(id: model.revisionToShow.map { Request(revision: $0, attempt: query.attempt) }) {
-            guard model.revisionToShow != nil else { return }
-            await query.run { [store, identity = model.mac.identity] in
-                try HistoryContent.read(store, identity, now: .now)
-            }
+        .task(id: request) {
+            guard let request else { return }
+            await query.run { [store] in try HistoryContent.read(store, request.source, now: .now) }
         }
     }
 
     private func form(_ content: HistoryContent) -> some View {
-        let showsBattery = content.showsBattery(hasBattery: model.mac.hasBattery)
+        let showsBattery = model.shown != .thisMac || content.showsBattery(hasBattery: model.mac.hasBattery)
         return Form {
             if showsBattery {
                 batterySection(.health, content.health, in: content)
                 batterySection(.cycles, content.cycles, in: content)
             }
-            section(.bytesWritten, content.bytesWritten, times: content.storageTimes)
+            // Phones do not tell.
+            if model.shown == .thisMac || !content.storage.isEmpty {
+                section(.bytesWritten, content.bytesWritten, times: content.storageTimes)
+            }
             if showsBattery && !content.battery.isEmpty { batteryTable(content.battery) }
             if !content.storage.isEmpty { storageTable(content.storage) }
         }

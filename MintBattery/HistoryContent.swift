@@ -3,6 +3,13 @@ import History
 import Measurement
 import Monitoring
 
+/// Whose history to show.
+enum HistorySource: Equatable, Sendable {
+    /// Nil if it is not known yet which device it is.
+    case device(DeviceIdentity?)
+    case record(UUID)
+}
+
 /// What the history tab shows of a device.
 struct HistoryContent: Equatable, Sendable {
     struct Point: Identifiable, Equatable, Sendable {
@@ -127,8 +134,12 @@ struct HistoryContent: Equatable, Sendable {
     func showsBattery(hasBattery: Bool?) -> Bool { hasBattery != false || !battery.isEmpty }
 
     /// Empty for a device of which nothing was recorded.
-    static func read(_ store: HistoryStore, _ device: DeviceIdentity, now: Date) throws -> HistoryContent {
-        guard let id = try store.deviceID(of: device) else {
+    static func read(_ store: HistoryStore, _ source: HistorySource, now: Date) throws -> HistoryContent {
+        let id: UUID? = switch source {
+        case .device(let identity): try identity.flatMap(store.deviceID)
+        case .record(let id): id
+        }
+        guard let id else {
             return HistoryContent(battery: [], storage: [], now: now)
         }
         return HistoryContent(

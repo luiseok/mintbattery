@@ -21,7 +21,7 @@ struct SettingsView: View {
             Section("메뉴 막대") { menuBar }
             Section("기록") {
                 if let devices {
-                    DeviceList(devices: devices) {
+                    RecordList(devices: devices) {
                         chosenDevice = $0
                         isConfirming = true
                     }
@@ -45,7 +45,7 @@ struct SettingsView: View {
             Button("삭제", role: .destructive) { Task { await devices?.delete(device) } }
             Button("취소", role: .cancel) {}
         } message: {
-            Text($0.confirmationMessage)
+            Text(devices?.confirmationMessage(for: $0) ?? "")
         }
         // Both can have changed while the user was in another app or window.
         .background(WindowProbe.activation {
@@ -94,7 +94,7 @@ struct SettingsView: View {
 }
 
 /// The devices that have records, each with a button that deletes them.
-private struct DeviceList: View {
+private struct RecordList: View {
     let devices: RecordedDevices
     let delete: (RecordedDevices.Device) -> Void
 
@@ -117,7 +117,7 @@ private struct DeviceList: View {
         } label: {
             Text(device.name)
             if device.isThisMac { Text("이 Mac") }
-            Text("마지막 확인: \(Formatting.recordedAt(device.lastSeenAt))")
+            Text("마지막 확인: \(Formatting.recordedAt(device.record.lastSeenAt))")
         }
     }
 }

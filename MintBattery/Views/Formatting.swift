@@ -1,5 +1,4 @@
 import Foundation
-import History
 import Measurement
 import Monitoring
 
@@ -119,16 +118,6 @@ enum Formatting {
     static func deviceName(_ identity: DeviceIdentity) -> String {
         guard let name = identity.marketingName else { return identity.hardwareModel }
         return name.range(of: " (").map { String(name[..<$0.lowerBound]) } ?? name
-    }
-
-    /// A device that is not connected is known by its model only.
-    static func deviceName(_ record: DeviceRecord) -> String {
-        if !record.hardwareModel.isEmpty { return record.hardwareModel }
-        return switch record.kind {
-        case .mac: "Mac"
-        case .iphone: "iPhone"
-        case .ipad: "iPad"
-        }
     }
 
     private static func number(

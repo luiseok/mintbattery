@@ -1,9 +1,28 @@
+import History
 import Measurement
 import Monitoring
 import SwiftUI
 
-/// The current values of this Mac.
+/// The current values of the shown device, or the last recorded ones if it is not connected.
 struct StatusView: View {
+    let model: AppModel
+
+    var body: some View {
+        switch model.shown {
+        case .thisMac: MacStatus(model: model)
+        case .connected(let udid):
+            if let device = model.usb.devices.first(where: { $0.id == udid }) {
+                ConnectedStatus(model: model, device: device)
+            }
+        case .past(let id):
+            if let store = model.store, let device = model.recorded?.loaded.first(where: { $0.id == id }) {
+                PastStatus(model: model, store: store, device: device).id(id)
+            }
+        }
+    }
+}
+
+private struct MacStatus: View {
     let model: AppModel
 
     private var mac: MacMonitor { model.mac }
@@ -12,29 +31,20 @@ struct StatusView: View {
         VStack(spacing: 0) {
             Form {
                 Section("배터리") { battery }
-                if let battery = mac.battery, battery.chargePercent != nil || battery.powerState != nil {
-                    Section("충전") { charge(battery) }
-                }
+                ChargeSection(battery: mac.battery)
                 Section("SSD") { storage }
-                Section("기기 정보") { device }
+                DeviceSection(identity: mac.identity)
             }
             .formStyle(.grouped)
-            footer
+            CheckedFooter(model: model, health: mac.health)
         }
     }
 
     private var battery: some View {
         BatteryValues(mac: mac) {
-            if let battery = mac.battery, let full = battery.fullChargeCapacityMAh {
-                ValueRow("최대 충전 용량", Formatting.capacity(full, design: battery.designCapacityMAh))
-            }
+            if let battery = mac.battery { CapacityRow(full: battery.fullChargeCapacityMAh, design: battery.designCapacityMAh) }
             if let condition = mac.condition { ValueRow("배터리 상태", Formatting.condition(condition)) }
         }
-    }
-
-    @ViewBuilder private func charge(_ battery: BatteryReading) -> some View {
-        if let percent = battery.chargePercent { ValueRow("충전량", Formatting.percent(Double(percent))) }
-        if let state = battery.powerState { ValueRow("충전 상태", Formatting.power(state)) }
     }
 
     @ViewBuilder private var storage: some View {
@@ -49,20 +59,159 @@ struct StatusView: View {
             ReadingRow()
         }
     }
+}
 
-    @ViewBuilder private var device: some View {
-        let identity = mac.identity
-        if let name = identity.marketingName { ValueRow("모델", name) }
-        if !identity.hardwareModel.isEmpty { ValueRow("모델 식별자", identity.hardwareModel) }
-        if let chip = identity.chip { ValueRow("칩", chip) }
-        if let memory = identity.memoryBytes { ValueRow("메모리", Formatting.memory(memory)) }
-        if let storage = identity.storageBytes { ValueRow("저장 용량", Formatting.bytes(storage)) }
-        if let serial = identity.serial { SerialRow(serial: serial) }
+private struct ConnectedStatus: View {
+    let model: AppModel
+    let device: ConnectedDevice
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section("배터리") {
+                    // Values that were read before stay below it.
+                    if let problem = device.problem { WarningLabel(text: problem) }
+                    if device.checkedAt != nil { battery } else if device.state == .reading { ReadingRow() }
+                }
+                ChargeSection(battery: device.battery)
+                if let identity = device.identity { DeviceSection(identity: identity) }
+            }
+            .formStyle(.grouped)
+            CheckedFooter(model: model, health: device.health)
+        }
     }
 
-    private var footer: some View {
-        HStack {
-            if let health = mac.health {
+    @ViewBuilder private var battery: some View {
+        if let battery = device.battery {
+            MainValues(health: device.health.map { Formatting.health($0) }, cycles: battery.cycleCount)
+            CapacityRow(full: battery.fullChargeCapacityMAh, design: battery.designCapacityMAh)
+        } else {
+            Text("배터리 정보를 불러올 수 없습니다.").foregroundStyle(.secondary)
+        }
+    }
+}
+
+extension ConnectedDevice {
+    /// Why it cannot be read, and what to do about it.
+    @MainActor var problem: LocalizedStringKey? {
+        switch state {
+        case .reading, .ready: nil
+        case .needsTrust: "잠금을 풀고 이 컴퓨터를 신뢰하세요."
+        case .unresponsive: "기기가 응답하지 않습니다. 케이블을 다시 연결하세요."
+        }
+    }
+}
+
+private struct PastStatus: View {
+    let model: AppModel
+    let store: HistoryStore
+    let device: RecordedDevices.Device
+    @State private var query = Query<HistoryContent>()
+
+    private struct Request: Equatable {
+        let revision, attempt: Int
+    }
+
+    var body: some View {
+        Group {
+            switch query.state {
+            case .loading: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .failed: ReadFailure { query.retry() }
+            case .loaded(let content): form(content)
+            }
+        }
+        .task(id: model.revisionToShow.map { Request(revision: $0, attempt: query.attempt) }) {
+            guard model.revisionToShow != nil else { return }
+            await query.run { [store, id = device.id] in try HistoryContent.read(store, .record(id), now: .now) }
+        }
+    }
+
+    private func form(_ content: HistoryContent) -> some View {
+        let last = content.battery.first?.record.measurement
+        return VStack(spacing: 0) {
+            Form {
+                Section("배터리") {
+                    if let last {
+                        MainValues(
+                            health: content.health.summary.map {
+                                Formatting.health($0.latest, isEstimated: $0.isEstimated)
+                            },
+                            cycles: content.cycles.summary.map { Int($0.latest) })
+                        CapacityRow(full: last.fullChargeCapacityMAh, design: last.designCapacityMAh)
+                    } else {
+                        Text("아직 기록이 없습니다.").foregroundStyle(.secondary)
+                    }
+                }
+                DeviceSection(identity: DeviceIdentity(device.record))
+            }
+            .formStyle(.grouped)
+            if let last {
+                Footer {
+                    Text("마지막 기록: \(Formatting.recordedAt(last.measuredAt))").foregroundStyle(.secondary)
+                    Spacer()
+                }
+            }
+        }
+    }
+}
+
+extension DeviceIdentity {
+    /// What is known of a device that is not connected.
+    fileprivate init(_ record: DeviceRecord) {
+        self.init(
+            kind: record.kind, serial: record.serial, hardwareModel: record.hardwareModel, chip: record.chip,
+            memoryBytes: record.memoryBytes, storageBytes: record.storageBytes, osVersion: "")
+    }
+}
+
+// MARK: - Parts
+
+private struct ChargeSection: View {
+    let battery: BatteryReading?
+
+    var body: some View {
+        if let battery, battery.chargePercent != nil || battery.powerState != nil {
+            Section("충전") {
+                if let percent = battery.chargePercent { ValueRow("충전량", Formatting.percent(Double(percent))) }
+                if let state = battery.powerState { ValueRow("충전 상태", Formatting.power(state)) }
+            }
+        }
+    }
+}
+
+private struct DeviceSection: View {
+    let identity: DeviceIdentity
+
+    var body: some View {
+        Section("기기 정보") {
+            if let name = identity.marketingName ?? DeviceNaming.marketingName(identity.hardwareModel) {
+                ValueRow("모델", name)
+            }
+            if !identity.hardwareModel.isEmpty { ValueRow("모델 식별자", identity.hardwareModel) }
+            if let chip = identity.chip { ValueRow("칩", chip) }
+            if let memory = identity.memoryBytes { ValueRow("메모리", Formatting.memory(memory)) }
+            if let storage = identity.storageBytes { ValueRow("저장 용량", Formatting.bytes(storage)) }
+            if let serial = identity.serial { SerialRow(serial: serial) }
+        }
+    }
+}
+
+private struct CapacityRow: View {
+    let full, design: Int?
+
+    var body: some View {
+        if let full { ValueRow("최대 충전 용량", Formatting.capacity(full, design: design)) }
+    }
+}
+
+/// When the health was read, and the button that reads the device again.
+private struct CheckedFooter: View {
+    let model: AppModel
+    let health: HealthValue?
+
+    var body: some View {
+        Footer {
+            if let health {
                 Text("성능 최대치 확인: \(Formatting.checkedAt(health.checkedAt, now: .now))")
                     .foregroundStyle(.secondary)
             }
@@ -73,14 +222,22 @@ struct StatusView: View {
             Button("다시 측정") { Task { await model.measureNow() } }
                 .disabled(model.isMeasuring)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
     }
 }
 
-/// What the window and the popup say about the battery, before the details of each.
+private struct Footer<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack { content }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(.bar)
+            .overlay(alignment: .top) { Divider() }
+    }
+}
+
+/// What the window and the popup say about the battery of this Mac, before the details of each.
 struct BatteryValues<Details: View>: View {
     let mac: MacMonitor
     @ViewBuilder let details: Details
@@ -91,13 +248,24 @@ struct BatteryValues<Details: View>: View {
         } else if mac.hasBattery == nil && !mac.hasMeasured {
             ReadingRow()
         } else {
-            // The two values that matter most. They are never hidden, even when unreadable.
-            HStack(alignment: .top) {
-                Metric(
-                    title: "성능 최대치", value: mac.health.map { Formatting.health($0) }, isReading: !mac.hasMeasured)
-                Metric(title: "사이클 수", value: mac.battery?.cycleCount.map { Formatting.times($0) })
-            }
+            MainValues(
+                health: mac.health.map { Formatting.health($0) }, cycles: mac.battery?.cycleCount,
+                isReadingHealth: !mac.hasMeasured)
             details
+        }
+    }
+}
+
+/// The two values that matter most. They are never hidden, even when unreadable.
+private struct MainValues: View {
+    let health: String?
+    let cycles: Int?
+    var isReadingHealth = false
+
+    var body: some View {
+        HStack(alignment: .top) {
+            Metric(title: "성능 최대치", value: health, isReading: isReadingHealth)
+            Metric(title: "사이클 수", value: cycles.map { Formatting.times($0) })
         }
     }
 }
@@ -137,7 +305,7 @@ private struct ValueRow: View {
     }
 }
 
-private struct ReadingRow: View {
+struct ReadingRow: View {
     var body: some View {
         HStack {
             ProgressView().controlSize(.small).accessibilityHidden(true)
