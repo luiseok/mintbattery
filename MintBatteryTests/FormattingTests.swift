@@ -106,15 +106,33 @@ struct FormattingTests {
     @Test func chartTimes() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "Asia/Seoul"))
-        let date = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 16, minute: 20)))
-        func axis(_ span: TimeInterval) -> String {
-            Formatting.axisTime(date, span: span, calendar: calendar, locale: korean)
+        func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0) throws -> Date {
+            try #require(calendar.date(from: DateComponents(
+                year: year, month: month, day: day, hour: hour, minute: minute)))
         }
-        #expect(Formatting.recordedAt(date, calendar: calendar, locale: korean) == "2026. 3. 9. 오후 4:20")
-        #expect(axis(3_600) == "오후 4:20")
-        #expect(axis(86_400) == "오후 4시")
-        #expect(axis(2 * 86_400) == "3월 9일 오후 4시")
-        #expect(axis(30 * 86_400) == "3월 9일")
-        #expect(axis(800 * 86_400) == "2026. 3.")
+        /// The label of the start of the range.
+        func axis(_ start: Date, hours: Double) -> String {
+            Formatting.axisTime(
+                start, in: start...start.addingTimeInterval(hours * 3_600), calendar: calendar, locale: korean)
+        }
+        let march = try date(2026, 3, 9, 16, 20)
+        #expect(Formatting.recordedAt(march, calendar: calendar, locale: korean) == "2026. 3. 9. 오후 4:20")
+        #expect(axis(march, hours: 1) == "오후 4:20")
+        #expect(axis(march, hours: 24) == "오후 4:20")
+        #expect(axis(march, hours: 48) == "3월 9일\n오후 4:20")
+        #expect(axis(march, hours: 30 * 24) == "3월 9일")
+
+        // Over the end of a year, however short the range is.
+        let december = try date(2026, 12, 31, 23, 40)
+        #expect(axis(december, hours: 1) == "2026. 12. 31.\n오후 11:40")
+        #expect(axis(december, hours: 48) == "2026. 12. 31.\n오후 11:40")
+        #expect(axis(december, hours: 30 * 24) == "2026. 12. 31.")
+        #expect(axis(march, hours: 800 * 24) == "2026. 3.")
+        let january = try date(2026, 1, 1)
+        #expect(axis(january, hours: 364 * 24) == "1월 1일")
+    }
+
+    @Test func summaries() {
+        #expect(Formatting.currentBattery("최근 98%", locale: korean) == "현재 배터리: 최근 98%")
     }
 }

@@ -16,8 +16,8 @@ enum AnalysisPeriod: CaseIterable {
 }
 
 /// What the analysis tab shows of the samples of one period.
-struct AnalysisContent: Sendable {
-    struct Series: Sendable {
+struct AnalysisContent: Equatable, Sendable {
+    struct Series: Equatable, Sendable {
         let state: ChartState<ChartPoint>
         /// The last sample itself; the last point can be the mean of several.
         let latest: Double?

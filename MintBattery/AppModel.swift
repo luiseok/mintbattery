@@ -17,6 +17,8 @@ enum DetailTab: Hashable { case status, history, analysis }
     let storeState: StoreState
     var selection: SidebarItem? = .thisMac
     private var chosenTab = DetailTab.status
+    /// Kept here so that it outlasts a change of tab.
+    var analysisPeriod = AnalysisPeriod.day
     /// Whether any part of the main window can be seen.
     var isWindowVisible = false { didSet { mac.isVisible = isWindowVisible } }
     /// Whether the user asked for a measurement that has not finished.
@@ -28,6 +30,9 @@ enum DetailTab: Hashable { case status, history, analysis }
         get { tabs.contains(chosenTab) ? chosenTab : .status }
         set { chosenTab = newValue }
     }
+
+    /// Says when the tabs have to read the history again. Nil while nobody can see them.
+    var revisionToShow: Int? { isWindowVisible ? mac.historyRevision : nil }
 
     /// Without a usable store the app still measures, but records nothing.
     init(

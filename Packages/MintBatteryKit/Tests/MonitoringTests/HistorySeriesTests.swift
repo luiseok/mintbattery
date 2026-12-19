@@ -4,79 +4,146 @@ import Testing
 @testable import History
 @testable import Monitoring
 
+private let a = "TESTBATTERY01", b = "TESTBATTERY02"
+
+private func day(_ number: Double) -> Date {
+    Date(timeIntervalSince1970: 1_800_000_000).addingTimeInterval(number * 86_400)
+}
+
 struct HistorySeriesTests {
-    private static let start = Date(timeIntervalSince1970: 1_800_000_000)
-
-    /// The time of the row with this number: one row a day.
-    private func day(_ number: Int) -> Date { Self.start.addingTimeInterval(Double(number) * 86_400) }
-
     private struct Values {
+        var day: Double?
         var os: Int?
         var estimate: Double?
-        var cycles: Int?
         var serial: String?
     }
 
-    private func rows(_ values: [Values]) -> [BatteryMeasurement] {
-        values.enumerated().map { number, value in
+    /// Recorded in this order, one a day unless a row has a day of its own.
+    private func series(_ values: [Values], now: Double = 1_000) -> HistorySeries {
+        HistorySeries(values.enumerated().map { number, value in
             BatteryMeasurement(
-                id: UUID(), deviceID: UUID(), measuredAt: day(number), cycleCount: value.cycles,
-                osHealthPercent: value.os, osCondition: nil, estimatedHealthPercent: value.estimate,
+                id: UUID(), seq: Int64(number), deviceID: UUID(), measuredAt: day(value.day ?? Double(number)),
+                cycleCount: nil, osHealthPercent: value.os, osCondition: nil, estimatedHealthPercent: value.estimate,
                 fullChargeCapacityMAh: nil, nominalCapacityMAh: nil, designCapacityMAh: nil,
                 batterySerial: value.serial, source: .macLocal, osVersion: "27.3.0", appVersion: "1.0.0")
-        }
+        }, now: day(now))
     }
 
     @Test func noRows() {
-        let series = HistorySeries([])
-        #expect(series.health.isEmpty && series.cycles.isEmpty && series.batteryChangedAt.isEmpty)
+        #expect(series([]).rows.isEmpty && series([]).batteryChangedAt.isEmpty)
     }
 
-    @Test func estimatedPointsAreNotConnected() {
-        let series = HistorySeries(rows([Values(os: 93, estimate: 95), Values(estimate: 94), Values(os: 92, estimate: 91)]))
-        #expect(series.health.map(\.lineGroup) == [0, nil, 1])
-        #expect(series.health.map(\.isEstimated) == [false, true, false])
-        #expect(series.health.map(\.percent) == [93, 94, 92])   // the OS value wins over the estimate
-        #expect(series.health.map(\.at) == [day(0), day(1), day(2)])
+    // MARK: - Health
+
+    @Test func estimatesAreForBatteriesWithoutAnOSValue() {
+        let mixed = series([Values(os: 93, estimate: 95), Values(estimate: 94), Values(os: 92, estimate: 91)])
+        #expect(mixed.rows.map(\.health) == [
+            .init(percent: 93, isEstimated: false), nil, .init(percent: 92, isEstimated: false),
+        ])
+        let estimated = series([Values(estimate: 95), Values(), Values(estimate: 94)])
+        #expect(estimated.rows.map(\.health) == [
+            .init(percent: 95, isEstimated: true), nil, .init(percent: 94, isEstimated: true),
+        ])
     }
 
-    @Test func groupsAreNumberedWithoutHoles() {
-        let series = HistorySeries(rows([
-            Values(estimate: 95), Values(os: 93), Values(os: 93), Values(estimate: 94), Values(estimate: 94), Values(os: 92),
-        ]))
-        #expect(series.health.map(\.lineGroup) == [nil, 0, 0, nil, nil, 1])
+    /// The OS value may come after the estimates, and before the serial number is known.
+    @Test func oneOSValueRulesOutEveryEstimateOfItsBattery() {
+        let later = series([Values(estimate: 95), Values(estimate: 94, serial: a), Values(os: 93, serial: a)])
+        #expect(later.rows.map(\.health?.percent) == [nil, nil, 93])
+        let unnamed = series([Values(os: 93), Values(estimate: 94, serial: a)])
+        #expect(unnamed.rows.map(\.health?.percent) == [93, nil])
     }
 
-    @Test func missingValuesAreSkipped() {
-        let series = HistorySeries(rows([Values(os: 93, cycles: 108), Values(), Values(cycles: 109), Values(os: 92)]))
-        #expect(series.cycles.map(\.0) == [day(0), day(2)])
-        #expect(series.cycles.map(\.1) == [108, 109])
-        // An unread value is no reason to interrupt the line.
-        #expect(series.health.map(\.at) == [day(0), day(3)])
-        #expect(series.health.map(\.lineGroup) == [0, 0])
+    @Test func batteriesAreJudgedOneByOne() {
+        let rows = series([
+            Values(os: 81, serial: a), Values(estimate: 99, serial: b), Values(estimate: 98),
+            Values(estimate: 82, serial: a),                         // the first battery is back
+        ]).rows
+        #expect(rows.map(\.health?.percent) == [81, 99, 98, nil])
+        #expect(rows.map(\.health?.isEstimated) == [false, true, true, nil])
     }
+
+    /// Nor does it matter that the clock was wrong when the OS value was recorded.
+    @Test func anOSValueOutsideTheChartCountsToo() {
+        let rows = series([Values(estimate: 95), Values(day: 400, os: 93), Values(day: 2, estimate: 94)], now: 31).rows
+        #expect(rows.map(\.isInChart) == [true, false, true])
+        #expect(rows.map(\.health?.percent) == [nil, 93, nil])
+    }
+
+    // MARK: - Batteries
 
     @Test func detectsBatteryChange() {
-        let series = HistorySeries(rows([
-            Values(serial: "TESTBATTERY01"), Values(), Values(serial: "TESTBATTERY01"), Values(serial: "TESTBATTERY02"),
-            Values(serial: "TESTBATTERY02"),
-        ]))
+        let series = series([Values(serial: a), Values(), Values(serial: a), Values(serial: b), Values(serial: b)])
+        #expect(series.rows.map(\.battery) == [0, 0, 0, 1, 1])
+        #expect(series.rows.map(\.startsBattery) == [false, false, false, true, false])
+        #expect(series.rows.map(\.isOfCurrentBattery) == [false, false, false, true, true])
         #expect(series.batteryChangedAt == [day(3)])
     }
 
     @Test func batteryChangeIsFoundAcrossUnreadSerials() {
-        #expect(HistorySeries(rows([Values(), Values(serial: "TESTBATTERY01")])).batteryChangedAt.isEmpty)
-        let series = HistorySeries(rows([
-            Values(serial: "TESTBATTERY01"), Values(), Values(serial: "TESTBATTERY02"), Values(serial: "TESTBATTERY01"),
-        ]))
+        #expect(series([Values(), Values(serial: a)]).rows.map(\.battery) == [0, 0])
+        let series = series([Values(serial: a), Values(), Values(serial: b), Values(serial: a)])
+        #expect(series.rows.map(\.battery) == [0, 0, 1, 2])
+        #expect(series.rows.map(\.isOfCurrentBattery) == [true, true, false, true])
         #expect(series.batteryChangedAt == [day(2), day(3)])
     }
 
-    @Test func lineEndsAtBatteryChange() {
-        let series = HistorySeries(rows([
-            Values(os: 81, serial: "TESTBATTERY01"), Values(os: 80), Values(os: 100, serial: "TESTBATTERY02"),
-            Values(os: 100, serial: "TESTBATTERY02"),
-        ]))
-        #expect(series.health.map(\.lineGroup) == [0, 0, 1, 1])
+    // MARK: - Wrong clocks
+
+    @Test func clockThatWasAhead() {
+        let series = series([
+            Values(day: 0, serial: a), Values(day: 400, serial: a), Values(day: 2, serial: a),
+            Values(day: 10, serial: b), Values(day: 30, serial: b),
+        ], now: 31)
+        #expect(series.rows.map(\.isInChart) == [true, false, true, true, true])
+        #expect(series.batteryChangedAt == [day(10)])
+        #expect(series.rows.map(\.isOfCurrentBattery) == [false, false, false, true, true])
+    }
+
+    @Test func clockThatWasBehind() {
+        let series = series([
+            Values(day: 0, serial: a), Values(day: 2, serial: a), Values(day: -9_000, serial: b),
+            Values(day: 3, serial: b), Values(day: 30, serial: b),
+        ], now: 31)
+        #expect(series.rows.map(\.isInChart) == [true, true, false, true, true])
+        #expect(series.batteryChangedAt == [day(3)])
+        #expect(series.rows.map(\.startsBattery) == [false, false, true, false, false])
+    }
+
+    /// Nothing tells a wrong time that has passed meanwhile from a right one, but the order.
+    @Test func clockThatWasAheadLongAgo() {
+        let series = series([Values(day: 0), Values(day: 400), Values(day: 2), Values(day: 60)], now: 500)
+        #expect(series.rows.map(\.isInChart) == [true, false, true, true])
+    }
+
+    /// No record of the battery in between has a time that can be shown.
+    @Test func aChangeNeedsARecordOnEachSide() {
+        let between = series([Values(day: 0, serial: a), Values(day: -9, serial: b), Values(day: 5, serial: a)])
+        #expect(between.rows.map(\.battery) == [0, 1, 2])
+        #expect(between.batteryChangedAt == [day(5)])
+        let first = series([Values(day: 900, serial: a), Values(day: 1, serial: b)], now: 31)
+        #expect(first.batteryChangedAt.isEmpty)
+    }
+}
+
+struct TimesInOrderTests {
+    private func kept(_ days: [Double], now: Double = 1_000) -> [Int] {
+        ChartSeries.inOrder(days.map(day), now: day(now))
+    }
+
+    @Test func rightTimesAreKept() {
+        #expect(kept([]) == [])
+        #expect(kept([5]) == [0])
+        #expect(kept([1, 2, 2, 2, 3]) == [0, 1, 2, 3, 4])
+        #expect(kept([1, 31], now: 31) == [0, 1])
+        #expect(kept([32, 33], now: 31) == [])
+    }
+
+    @Test func fewestAreLeftOut() {
+        #expect(kept([0, 400, 401, 2, 3, 4, 500]) == [0, 3, 4, 5, 6])
+        #expect(kept([0, -9, -8, 2, 3, -7, 4]) == [1, 2, 3, 4, 6])
+        #expect(kept([5, 4, 3, 2, 1]) == [4])
+        // As many either way: a clock that was set is more likely to be right afterwards.
+        #expect(kept([0, 400, 2]) == [0, 2])
     }
 }

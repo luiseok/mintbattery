@@ -52,14 +52,14 @@ struct HistoryStoreTests {
         let measurements = try store.batteryHistory(deviceID: device.id)
         let measurement = try #require(measurements.first)
         #expect(measurements == [BatteryMeasurement(
-            id: measurement.id, deviceID: device.id, measuredAt: start, cycleCount: 109, osHealthPercent: 92,
+            id: measurement.id, seq: 1, deviceID: device.id, measuredAt: start, cycleCount: 109, osHealthPercent: 92,
             osCondition: .normal, estimatedHealthPercent: 5_545.0 / 6_249 * 100, fullChargeCapacityMAh: 5_545,
             nominalCapacityMAh: 5_800, designCapacityMAh: 6_249, batterySerial: "TESTBATTERY01",
             source: .macLocal, osVersion: "27.3.0", appVersion: "1.0.0")])
 
         let storage = try store.storageHistory(deviceID: device.id)
         #expect(storage == [StorageMeasurement(
-            id: try #require(storage.first).id, deviceID: device.id, measuredAt: after(1),
+            id: try #require(storage.first).id, seq: 1, deviceID: device.id, measuredAt: after(1),
             reading: Sample.storage(), osVersion: "27.3.0", appVersion: "1.0.0")])
     }
 
@@ -76,7 +76,7 @@ struct HistoryStoreTests {
             memoryBytes: nil, storageBytes: nil, firstSeenAt: start, lastSeenAt: start))
         let measurement = try #require(try store.batteryHistory(deviceID: device.id).first)
         #expect(measurement == BatteryMeasurement(
-            id: measurement.id, deviceID: device.id, measuredAt: start, cycleCount: 7, osHealthPercent: nil,
+            id: measurement.id, seq: 1, deviceID: device.id, measuredAt: start, cycleCount: 7, osHealthPercent: nil,
             osCondition: nil, estimatedHealthPercent: nil, fullChargeCapacityMAh: nil, nominalCapacityMAh: nil, designCapacityMAh: nil,
             batterySerial: nil, source: .usbIOS, osVersion: "27.0", appVersion: "1.0.0"))
         let storage = try #require(try store.storageHistory(deviceID: device.id).first)
@@ -164,8 +164,26 @@ struct HistoryStoreTests {
         let device = try #require(try store.devices().first)
         #expect(device.firstSeenAt == start && device.lastSeenAt == start)
         let history = try store.batteryHistory(deviceID: device.id)
-        #expect(history.map(\.measuredAt) == [after(-3_600), start])
-        #expect(history.map(\.cycleCount) == [110, 109])
+        #expect(history.map(\.measuredAt) == [start, after(-3_600)])
+        #expect(history.map(\.cycleCount) == [109, 110])
+    }
+
+    /// What is in which order must not depend on the clock.
+    @Test func historyIsInTheOrderOfRecording() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        let times = [after(0), after(400 * day), after(2 * day), after(-9_000 * day), after(10 * day)]
+        let stored = times.map(\.unixMilliseconds)
+        for (number, time) in times.enumerated() {
+            #expect(try store.recordBattery(Sample.battery { $0.cycleCount = number }, of: Sample.mac(), at: time))
+            #expect(try store.recordStorage(Sample.storage { $0.percentageUsed = number }, of: Sample.mac(), at: time))
+        }
+        let device = try #require(try store.devices().first)
+        let battery = try store.batteryHistory(deviceID: device.id)
+        #expect(battery.map(\.measuredAt.unixMilliseconds) == stored)
+        #expect(battery.map(\.seq) == [1, 2, 3, 4, 5])
+        let storage = try store.storageHistory(deviceID: device.id)
+        #expect(storage.map(\.measuredAt.unixMilliseconds) == stored)
+        #expect(storage.map(\.seq) == [1, 2, 3, 4, 5])
     }
 
     @Test func dailyRecordsContinueAfterAWrongFutureClock() throws {

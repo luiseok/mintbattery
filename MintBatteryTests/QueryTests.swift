@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import os
 import Testing
 @testable import MintBattery
@@ -69,5 +70,21 @@ extension Query {
         slow.finish.signal()
         await second.value
         #expect(query.value == 2)
+    }
+
+    /// Every record makes the views read again, and most change nothing that they show.
+    @Test func unchangedResultIsNotPublished() async {
+        func publishes(_ read: @escaping @Sendable () throws -> Int) async -> Bool {
+            let published = OSAllocatedUnfairLock(initialState: false)
+            withObservationTracking { _ = query.state } onChange: { published.withLock { $0 = true } }
+            await query.run(read)
+            return published.withLock { $0 }
+        }
+        #expect(await publishes { 1 })
+        #expect(await !publishes { 1 })
+        #expect(await publishes { 2 })
+        #expect(await publishes { throw Unreadable() })
+        #expect(await !publishes { throw Unreadable() })
+        #expect(await publishes { 2 })
     }
 }

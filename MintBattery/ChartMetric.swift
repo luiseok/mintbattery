@@ -1,3 +1,4 @@
+import Charts
 import Foundation
 
 /// What there is to show of one value. A chart needs at least two records.
@@ -47,6 +48,11 @@ enum ChartMetric {
     /// Devices can report any number, and an axis goes beyond it. `Int64(value)` would trap.
     private static func whole(_ value: Double) -> Int64 { Int64(max(-9e18, min(9e18, value))) }
 
+    /// There are no parts of a cycle to label.
+    var valueMarks: AxisMarkValues {
+        self == .cycles ? .automatic(minimumStride: 1, desiredCount: 4) : .automatic(desiredCount: 4)
+    }
+
     /// The range of the value axis. Never so narrow that the smallest change the text can show
     /// looks like a cliff, or that two labels are the same.
     func domain(lowest: Double, highest: Double) -> ClosedRange<Double> {
@@ -61,9 +67,10 @@ enum ChartMetric {
         }
     }
 
-    /// With a margin of 5% or more, but not below zero if no value is.
+    /// With a margin of 5% or more. Where zero cuts it off, the range moves up and stays as wide.
     private static func range(_ lowest: Double, _ highest: Double, atLeast width: Double) -> ClosedRange<Double> {
         let margin = max((highest - lowest) * 0.05, (width - (highest - lowest)) / 2)
-        return (lowest < 0 ? lowest - margin : max(0, lowest - margin))...(highest + margin)
+        let start = lowest < 0 ? lowest - margin : max(0, lowest - margin)
+        return start...(start + (highest - lowest) + 2 * margin)
     }
 }

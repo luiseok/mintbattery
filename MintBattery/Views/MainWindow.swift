@@ -27,22 +27,22 @@ struct MainWindow: View {
                 }
             }
         }
-        .frame(minWidth: 520, minHeight: 360)
+        .frame(minWidth: 620, minHeight: 360)   // the history tab beside the widest sidebar needs 605
         .background(WindowVisibility { model.isWindowVisible = $0 })
         .onDisappear { model.isWindowVisible = false }
     }
 
-    /// The history and the analysis need the store. Without it they say the same as the notice.
+    /// The history and the analysis need the store. Without it they say why they are empty.
     @ViewBuilder private var detail: some View {
         if model.tab == .status {
             StatusView(model: model)
         } else if let store = model.store {
             if model.tab == .history {
-                HistoryView(mac: model.mac, store: store)
+                HistoryView(model: model, store: store)
             } else {
-                AnalysisView(mac: model.mac, store: store)
+                AnalysisView(model: model, store: store)
             }
-        } else if let text = model.storeState.notice {
+        } else if let text = model.storeState.tabText {
             UnavailableText(text: text)
         }
     }
@@ -65,6 +65,11 @@ extension AppModel.StoreState {
         case .newerVersion: "더 새로운 버전에서 만든 기록입니다. 앱을 업데이트하십시오."
         case .unavailable: MainWindow.cannotSave
         }
+    }
+
+    /// Instead of what the store would have given.
+    @MainActor fileprivate var tabText: LocalizedStringKey? {
+        self == .unavailable ? "기록을 열 수 없습니다. 측정은 계속됩니다." : notice
     }
 }
 

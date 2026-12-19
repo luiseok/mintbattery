@@ -9,6 +9,27 @@ public struct ChartPoint: Equatable, Sendable {
 }
 
 public enum ChartSeries {
+    /// The positions of the records that a chart can show, given the times of all in the order
+    /// of recording. A clock can be wrong for a while, ahead or behind. So this leaves out the
+    /// records later than `now`, and of the rest as few as possible for the times never to go
+    /// backwards. If there is a choice, the records made later stay.
+    public static func inOrder(_ times: [Date], now: Date) -> [Int] {
+        // For each length, the run of that length that ends earliest: the position of its last record.
+        var ends: [Int] = []
+        var previous = [Int?](repeating: nil, count: times.count)
+        for i in times.indices where times[i] <= now {
+            var low = 0, high = ends.count
+            while low < high {
+                let middle = (low + high) / 2
+                if times[ends[middle]] <= times[i] { low = middle + 1 } else { high = middle }
+            }
+            if low > 0 { previous[i] = ends[low - 1] }
+            if low < ends.count { ends[low] = i } else { ends.append(i) }
+        }
+        guard let last = ends.last else { return [] }
+        return sequence(first: last) { previous[$0] }.reversed()
+    }
+
     /// Reduces samples in time order to at most `maxPoints` points, never merging samples
     /// across a gap. Fewer samples than that stay as they are.
     ///

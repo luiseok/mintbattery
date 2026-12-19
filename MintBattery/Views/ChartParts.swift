@@ -1,20 +1,6 @@
 import Charts
 import SwiftUI
 
-/// Shows the result of a query, or that there is none.
-struct QueryContent<Value: Sendable, Content: View>: View {
-    let query: Query<Value>
-    @ViewBuilder let content: (Value) -> Content
-
-    var body: some View {
-        switch query.state {
-        case .loading: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .failed: UnavailableText(text: "기록을 읽을 수 없습니다.")
-        case .loaded(let value): content(value)
-        }
-    }
-}
-
 /// What a tab says instead of its content.
 struct UnavailableText: View {
     let text: LocalizedStringKey
@@ -25,6 +11,20 @@ struct UnavailableText: View {
             .multilineTextAlignment(.center)
             .padding(20)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// What a tab says if the history could not be read.
+struct ReadFailure: View {
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text("기록을 읽을 수 없습니다.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Button("다시 시도", action: retry)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -53,8 +53,6 @@ struct ChartRow<Marks: ChartContent>: View {
     let timeMarks: AxisMarkValues
     @ChartContentBuilder let marks: Marks
 
-    private var span: TimeInterval { times.upperBound.timeIntervalSince(times.lowerBound) }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(summary).foregroundStyle(.secondary).monospacedDigit()
@@ -62,15 +60,19 @@ struct ChartRow<Marks: ChartContent>: View {
                 .chartXScale(domain: times, range: .plotDimension(padding: 5))   // half a symbol
                 .chartYScale(domain: metric.domain(lowest: values.lowerBound, highest: values.upperBound))
                 .chartXAxis {
-                    AxisMarks(preset: .aligned, values: timeMarks) { mark in
+                    AxisMarks(values: timeMarks) { mark in
+                        let date = mark.as(Date.self)
                         AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                        AxisValueLabel(verticalSpacing: 8) {
-                            if let date = mark.as(Date.self) { Text(Formatting.axisTime(date, span: span)) }
+                        AxisValueLabel(
+                            anchor: date.map(labelAnchor), collisionResolution: .greedy(minimumSpacing: 6),
+                            verticalSpacing: 8
+                        ) {
+                            if let date { Text(Formatting.axisTime(date, in: times)) }
                         }
                     }
                 }
                 .chartYAxis {
-                    AxisMarks(values: .automatic(desiredCount: 4)) { mark in
+                    AxisMarks(values: metric.valueMarks) { mark in
                         AxisGridLine()
                         AxisValueLabel { if let value = mark.as(Double.self) { Text(metric.text(value)) } }
                     }
@@ -84,5 +86,10 @@ struct ChartRow<Marks: ChartContent>: View {
         .accessibilityAddTraits(.isImage)
         .accessibilityLabel(metric.title)
         .accessibilityValue([summary, labels, note].compactMap(\.self).joined(separator: ". "))
+    }
+    /// Labels that do not fit are hidden. Near an end of the axis one fits only on the inner side.
+    private func labelAnchor(_ date: Date) -> UnitPoint {
+        let position = date.timeIntervalSince(times.lowerBound) / times.upperBound.timeIntervalSince(times.lowerBound)
+        return position < 0.1 ? .topLeading : position > 0.9 ? .topTrailing : .top
     }
 }

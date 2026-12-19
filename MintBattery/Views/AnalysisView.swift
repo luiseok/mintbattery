@@ -5,43 +5,51 @@ import SwiftUI
 
 /// The samples of the battery while the app was running.
 struct AnalysisView: View {
-    let mac: MacMonitor
+    @Bindable var model: AppModel
     let store: HistoryStore
-    @State private var period = AnalysisPeriod.day
     @State private var query = Query<AnalysisContent>()
+    @State private var attempt = 0
 
     /// A new sample raises the revision once a minute.
     private struct Request: Equatable {
         let period: AnalysisPeriod
-        let revision: Int
+        let revision, attempt: Int
+    }
+
+    private var request: Request? {
+        model.revisionToShow.map { Request(period: model.analysisPeriod, revision: $0, attempt: attempt) }
     }
 
     var body: some View {
-        QueryContent(query: query) { content in
-            Form {
-                Section {
-                    Picker("기간", selection: $period) {
-                        ForEach(AnalysisPeriod.allCases, id: \.self) { Text($0.title) }
-                    }
-                    .pickerStyle(.segmented)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("앱이 실행 중일 때만 기록됩니다.")
-                        Text("선은 평균, 띠는 최소와 최대입니다.")
-                    }
-                    .foregroundStyle(.secondary)
+        Form {
+            Section {
+                Picker("기간", selection: $model.analysisPeriod) {
+                    ForEach(AnalysisPeriod.allCases, id: \.self) { Text($0.title) }
                 }
+                .pickerStyle(.segmented)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("앱이 실행 중일 때만 기록됩니다.")
+                    Text("선은 평균, 띠는 최소와 최대입니다.")
+                }
+                .foregroundStyle(.secondary)
+            }
+            switch query.state {
+            case .loading: ProgressView().frame(maxWidth: .infinity)
+            case .failed: ReadFailure { attempt += 1 }
+            case .loaded(let content):
                 Group {
                     section(.voltage, content.voltage, in: content)
                     section(.current, content.current, in: content, note: String(localized: "0보다 크면 충전, 작으면 방전입니다."))
                     section(.charge, content.charge, in: content)
                 }
-                .opacity(content.period == period ? 1 : 0.5)
+                .opacity(content.period == model.analysisPeriod ? 1 : 0.5)
             }
-            .formStyle(.grouped)
         }
-        .task(id: Request(period: period, revision: mac.historyRevision)) {
-            await query.run { [store, identity = mac.identity, period] in
-                try AnalysisContent.read(store, identity, period: period, now: .now)
+        .formStyle(.grouped)
+        .task(id: request) {
+            guard let request else { return }
+            await query.run { [store, identity = model.mac.identity] in
+                try AnalysisContent.read(store, identity, period: request.period, now: .now)
             }
         }
     }
@@ -91,6 +99,12 @@ private struct AnalysisChart: View {
                     .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
                     if series.loneSegments.contains(point.segment) {
                         PointMark(x: .value("시각", point.at), y: .value("평균", point.mean)).symbolSize(8)
+                        if point.min < point.max {   // a band needs two points
+                            RuleMark(
+                                x: .value("시각", point.at), yStart: .value("최소", point.min),
+                                yEnd: .value("최대", point.max))
+                            .lineStyle(StrokeStyle(lineWidth: 1))
+                        }
                     }
                 }
             }

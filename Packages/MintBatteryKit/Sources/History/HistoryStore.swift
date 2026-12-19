@@ -249,21 +249,21 @@ public final class HistoryStore: Sendable {
         try database.read { try Self.deviceID(of: d, in: $0) }.flatMap(UUID.init(uuidString:))
     }
 
-    /// Oldest first.
+    /// In the order of recording, which is not that of the times if the clock was wrong.
     public func batteryHistory(deviceID: UUID) throws -> [BatteryMeasurement] {
         try database.read { db in
             try Row.fetchAll(
-                db, sql: "SELECT * FROM battery_measurements WHERE device_id = ? ORDER BY measured_at, seq",
+                db, sql: "SELECT * FROM battery_measurements WHERE device_id = ? ORDER BY seq",
                 arguments: [deviceID.uuidString]
             ).map(BatteryMeasurement.init(row:))
         }
     }
 
-    /// Oldest first.
+    /// In the order of recording, which is not that of the times if the clock was wrong.
     public func storageHistory(deviceID: UUID) throws -> [StorageMeasurement] {
         try database.read { db in
             try Row.fetchAll(
-                db, sql: "SELECT * FROM storage_measurements WHERE device_id = ? ORDER BY measured_at, seq",
+                db, sql: "SELECT * FROM storage_measurements WHERE device_id = ? ORDER BY seq",
                 arguments: [deviceID.uuidString]
             ).map(StorageMeasurement.init(row:))
         }

@@ -4,52 +4,127 @@ import Measurement
 import Monitoring
 
 /// What the history tab shows of a device.
-struct HistoryContent: Sendable {
-    struct Point: Equatable, Sendable {
+struct HistoryContent: Equatable, Sendable {
+    struct Point: Identifiable, Equatable, Sendable {
+        let id: Int64
         let at: Date
         let value: Double
-        /// Points with the same number are joined by a line. Nil for an estimate.
-        let line: Int?
-        /// Whether the line has no other point, so that it would be invisible.
-        var isAlone = false
-
-        var isEstimated: Bool { line == nil }
+        var isEstimated = false
+        /// The battery. Its points are joined by a line unless they are estimates.
+        var line = 0
+        /// Whether the line has so few points that each gets a dot. Without dots a straight
+        /// line over months would look as if the app had measured all the time.
+        var isMarked = false
     }
 
-    /// Newest first, as in the tables.
-    let battery: [BatteryMeasurement]
+    /// Of all records, also those that the chart leaves out, because only their times are wrong.
+    /// After a battery change only of the records of the current battery.
+    struct Summary: Equatable, Sendable {
+        let latest, lowest, highest: Double
+        let isEstimated: Bool
+    }
+
+    struct Series: Equatable, Sendable {
+        let state: ChartState<Point>
+        /// Nil if there is no value, or none of the current battery.
+        let summary: Summary?
+
+        func summaryText(_ metric: ChartMetric, isAfterChange: Bool, locale: Locale = .current) -> String {
+            guard let summary else {
+                return String(localized: "현재 배터리: 아직 기록이 없습니다.", locale: locale)
+            }
+            func text(_ value: Double) -> String {
+                metric.text(value, isEstimated: summary.isEstimated, locale: locale)
+            }
+            let range = Formatting.summary(
+                latest: text(summary.latest), lowest: text(summary.lowest), highest: text(summary.highest),
+                locale: locale)
+            return isAfterChange ? Formatting.currentBattery(range, locale: locale) : range
+        }
+    }
+
+    /// A record that has the value.
+    private struct Value {
+        var point: Point
+        let isInChart, isCurrent: Bool
+    }
+
+    /// Newest first, as in the tables. They have every record.
+    let battery: [HistorySeries.Row]
     let storage: [StorageMeasurement]
-    let health, cycles, bytesWritten: ChartState<Point>
+    let health, cycles, bytesWritten: Series
+    let hasBatteryChanged: Bool
     let batteryChangedAt: [Date]
+    /// The time axes, of at least an hour. Nil if there is nothing to show in a chart.
+    let batteryTimes, storageTimes: ClosedRange<Date>?
 
-    /// Takes the records oldest first.
-    init(battery: [BatteryMeasurement], storage: [StorageMeasurement]) {
-        let series = HistorySeries(battery)
-        /// Which battery was in use: 0 for the first one, 1 for the one after it, ...
-        func batteryNumber(at date: Date) -> Int { series.batteryChangedAt.count { $0 <= date } }
-        self.battery = battery.reversed()
+    /// Takes the records in the order of recording.
+    init(battery: [BatteryMeasurement], storage: [StorageMeasurement], now: Date) {
+        let history = HistorySeries(battery, now: now)
+        func series(_ value: (HistorySeries.Row) -> (Double, isEstimated: Bool)?) -> Series {
+            Self.series(history.rows.compactMap { row in
+                value(row).map {
+                    Value(
+                        point: Point(
+                            id: row.id, at: row.record.measuredAt, value: $0.0, isEstimated: $0.isEstimated,
+                            line: row.battery),
+                        isInChart: row.isInChart, isCurrent: row.isOfCurrentBattery)
+                }
+            })
+        }
+        health = series { row in row.health.map { ($0.percent, $0.isEstimated) } }
+        cycles = series { row in row.record.cycleCount.map { (Double($0), false) } }
+        hasBatteryChanged = history.rows.contains(where: \.startsBattery)
+        batteryChangedAt = history.batteryChangedAt
+        batteryTimes = Self.axis(history.rows.filter(\.isInChart).map(\.record.measuredAt))
+        self.battery = history.rows.reversed()
+
+        let inChart = ChartSeries.inOrder(storage.map(\.measuredAt), now: now)
+        let positions = Set(inChart)
+        bytesWritten = Self.series(storage.enumerated().map { position, row in
+            Value(
+                point: Point(id: row.seq, at: row.measuredAt, value: Double(row.reading.bytesWritten)),
+                isInChart: positions.contains(position), isCurrent: true)
+        })
+        storageTimes = Self.axis(inChart.map { storage[$0].measuredAt })
         self.storage = storage.reversed()
-        health = Self.state(series.health.map { Point(at: $0.at, value: $0.percent, line: $0.lineGroup) })
-        cycles = Self.state(series.cycles.map { Point(at: $0.0, value: Double($0.1), line: batteryNumber(at: $0.0)) })
-        bytesWritten = Self.state(storage.map {
-            Point(at: $0.measuredAt, value: Double($0.reading.bytesWritten), line: 0)
-        })
-        batteryChangedAt = series.batteryChangedAt
     }
 
-    private static func state(_ points: [Point]) -> ChartState<Point> {
+    private static func series(_ values: [Value]) -> Series {
+        let current = values.filter(\.isCurrent).map(\.point)
+        var points = values.filter(\.isInChart).map(\.point)
         let sizes = Dictionary(points.map { ($0.line, 1) }, uniquingKeysWith: +)
-        return ChartState(points.map { point in
-            var point = point
-            point.isAlone = !point.isEstimated && sizes[point.line] == 1
-            return point
-        })
+        for i in points.indices {
+            points[i].isMarked = !points[i].isEstimated && sizes[points[i].line, default: 0] <= 60
+        }
+        guard let latest = current.last, let lowest = current.map(\.value).min(),
+              let highest = current.map(\.value).max()
+        else {
+            // All there is belongs to an earlier battery. A single value would pass for the current one's.
+            return Series(state: points.isEmpty ? .empty : .chart(points), summary: nil)
+        }
+        return Series(
+            state: points.count > 1 ? .chart(points) : .single(latest),
+            summary: Summary(
+                latest: latest.value, lowest: lowest, highest: highest, isEstimated: latest.isEstimated))
     }
+
+    /// From the first to the last time, and at least an hour, or the labels would all be the same.
+    private static func axis(_ times: [Date]) -> ClosedRange<Date>? {
+        guard let first = times.first, let last = times.last else { return nil }
+        let margin = max(0, (3_600 - last.timeIntervalSince(first)) / 2)
+        return first.addingTimeInterval(-margin)...last.addingTimeInterval(margin)
+    }
+
+    /// A Mac whose battery is not found any more still has its records.
+    func showsBattery(hasBattery: Bool?) -> Bool { hasBattery != false || !battery.isEmpty }
 
     /// Empty for a device of which nothing was recorded.
-    static func read(_ store: HistoryStore, _ device: DeviceIdentity) throws -> HistoryContent {
-        guard let id = try store.deviceID(of: device) else { return HistoryContent(battery: [], storage: []) }
+    static func read(_ store: HistoryStore, _ device: DeviceIdentity, now: Date) throws -> HistoryContent {
+        guard let id = try store.deviceID(of: device) else {
+            return HistoryContent(battery: [], storage: [], now: now)
+        }
         return HistoryContent(
-            battery: try store.batteryHistory(deviceID: id), storage: try store.storageHistory(deviceID: id))
+            battery: try store.batteryHistory(deviceID: id), storage: try store.storageHistory(deviceID: id), now: now)
     }
 }

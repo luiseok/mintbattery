@@ -57,6 +57,11 @@ enum Formatting {
         String(localized: "최근 \(latest), 최소 \(lowest), 최대 \(highest)", locale: locale)
     }
 
+    /// After a battery change, a summary says of which battery it is.
+    static func currentBattery(_ summary: String, locale: Locale = .current) -> String {
+        String(localized: "현재 배터리: \(summary)", locale: locale)
+    }
+
     static func power(_ state: PowerState) -> String {
         switch state {
         case .charging: String(localized: "충전 중")
@@ -88,19 +93,19 @@ enum Formatting {
             date: .numeric, time: .shortened, locale: locale, calendar: calendar, timeZone: calendar.timeZone))
     }
 
-    /// A label of a time axis that covers `span` seconds: as short as the span allows.
+    /// A label of a time axis: as short as its range allows.
     static func axisTime(
-        _ date: Date, span: TimeInterval, calendar: Calendar = .current, locale: Locale = .current
+        _ date: Date, in range: ClosedRange<Date>, calendar: Calendar = .current, locale: Locale = .current
     ) -> String {
         let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
-        let format = switch span / 3_600 {
-        case ...6: style.hour().minute()
-        case ...24: style.hour()
-        case ...96: style.month(.abbreviated).day().hour()
-        case ...8_784: style.month(.abbreviated).day()
-        default: style.year().month(.defaultDigits)
-        }
-        return date.formatted(format)
+        let hours = range.upperBound.timeIntervalSince(range.lowerBound) / 3_600
+        let isOneYear = calendar.isDate(range.lowerBound, equalTo: range.upperBound, toGranularity: .year)
+        if hours > 8_784 { return date.formatted(style.year().month(.defaultDigits)) }
+        let day = date.formatted(
+            isOneYear ? style.month(.abbreviated).day() : style.year().month(.defaultDigits).day())
+        if hours > 96 { return day }
+        let time = date.formatted(style.hour().minute())
+        return isOneYear && hours <= 24 ? time : "\(day)\n\(time)"
     }
 
     /// Only the last four characters; nothing of a serial number that is no longer than that.

@@ -6,6 +6,11 @@ import Testing
 @testable import MintBattery
 
 private struct NoBattery: MacBatteryReading { func read() -> MacBatteryResult { .noBattery } }
+private struct OneBattery: MacBatteryReading {
+    let reading: BatteryReading
+    func read() -> MacBatteryResult { .reading(reading) }
+}
+
 private struct NoHealth: OSHealthReading { func readHealth() async -> OSHealthValues { OSHealthValues() } }
 
 private struct NoStorage: StorageReadingSource { func read() -> StorageReading? { nil } }
@@ -76,6 +81,22 @@ private struct HeldStorage: StorageReadingSource {
         #expect(model.tab == .status)
         model.tab = .history
         #expect(model.tab == .history)
+    }
+
+    /// The analysis of 30 days is not read once a minute for nobody.
+    @Test func historyIsReadOnlyForAVisibleWindow() async throws {
+        let battery = OneBattery(reading: try #require(BatteryReading(macProperties: ["CycleCount": 109])))
+        let model = AppModel(battery: battery, osHealth: NoHealth(), storage: NoStorage()) {
+            try .inMemory(appVersion: "1.0.0")
+        }
+        #expect(model.revisionToShow == nil)
+        model.isWindowVisible = true
+        let before = try #require(model.revisionToShow)
+        model.isWindowVisible = false
+        await model.measureNow()
+        #expect(model.revisionToShow == nil)
+        model.isWindowVisible = true
+        #expect(try #require(model.revisionToShow) > before)
     }
 
     #if DEBUG

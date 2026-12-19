@@ -17,6 +17,8 @@ public struct DeviceRecord: Identifiable, Equatable, Sendable {
 
 public struct BatteryMeasurement: Identifiable, Equatable, Sendable {
     public let id: UUID
+    /// Goes up with every record. Unlike `measuredAt` it does not depend on the clock.
+    public let seq: Int64
     public let deviceID: UUID
     public let measuredAt: Date
     public let cycleCount: Int?
@@ -34,6 +36,8 @@ public struct BatteryMeasurement: Identifiable, Equatable, Sendable {
 
 public struct StorageMeasurement: Identifiable, Equatable, Sendable {
     public let id: UUID
+    /// Goes up with every record. Unlike `measuredAt` it does not depend on the clock.
+    public let seq: Int64
     public let deviceID: UUID
     public let measuredAt: Date
     public let reading: StorageReading
@@ -60,6 +64,7 @@ extension DeviceRecord {
 extension BatteryMeasurement {
     init(row: Row) throws {
         id = try row.parse("id", UUID.init(uuidString:))
+        seq = row["seq"]
         deviceID = try row.parse("device_id", UUID.init(uuidString:))
         measuredAt = Date(unixMilliseconds: row["measured_at"])
         cycleCount = row["cycle_count"]
@@ -79,6 +84,7 @@ extension BatteryMeasurement {
 extension StorageMeasurement {
     init(row: Row) throws {
         id = try row.parse("id", UUID.init(uuidString:))
+        seq = row["seq"]
         deviceID = try row.parse("device_id", UUID.init(uuidString:))
         measuredAt = Date(unixMilliseconds: row["measured_at"])
         reading = StorageReading(
