@@ -106,7 +106,17 @@ struct ChartSeriesTests {
         #expect(points.last?.max == Double(times.count - 1))
     }
 
-    @Test func moreSegmentsThanPointsGivesOnePointEach() {
+    @Test func manyIsolatedSamplesDoNotFlattenALongRun() {
+        // A Mac that wakes up briefly every 20 minutes, and 10 hours of use.
+        let wakes = (0..<600).map { Double($0) * 1_200 }
+        let times = wakes + run(from: 1_000_000, to: 1_036_000, step: 60)
+        let points = ChartSeries.points(series(times), maxPoints: 500)
+        #expect(points.filter { $0.segment < 600 }.count == 600)
+        #expect(points.filter { $0.segment == 600 }.count > 200)
+        #expect(points.count <= 601 + 250)
+    }
+
+    @Test func everySegmentKeepsAPointBeyondTheLimit() {
         let times = (0..<10).map { Double($0) * 1_000 }
         let points = ChartSeries.points(series(times), maxPoints: 3)
         #expect(points.map(\.segment) == Array(0..<10))
@@ -115,9 +125,9 @@ struct ChartSeriesTests {
         // The same when every segment holds several samples.
         let pairs = (0..<10).flatMap { [Double($0) * 1_000, Double($0) * 1_000 + 10] }
         let merged = ChartSeries.points(series(pairs), maxPoints: 3)
-        #expect(merged.map(\.segment) == Array(0..<10))
-        #expect(merged.map(\.min) == (0..<10).map { Double($0 * 2) })
-        #expect(merged.map(\.max) == (0..<10).map { Double($0 * 2 + 1) })
+        #expect(Set(merged.map(\.segment)) == Set(0..<10))
+        #expect(merged.count <= 10 + 3 / 2)
+        #expect(merged.map(\.min).min() == 0 && merged.map(\.max).max() == 19)
     }
 
     @Test func degenerateInputDoesNotCrash() {

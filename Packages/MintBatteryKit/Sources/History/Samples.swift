@@ -32,17 +32,17 @@ extension HistoryStore {
         }
     }
 
-    /// From `since` on, including `since` itself. Oldest first, in the order of recording
-    /// among equal times.
-    public func samples(deviceID: UUID, since: Date) throws -> [BatterySample] {
+    /// Both ends are included; pass the current time as `end` to leave out samples from a clock
+    /// that was wrongly ahead. Oldest first, in the order of recording among equal times.
+    public func samples(deviceID: UUID, from start: Date, through end: Date) throws -> [BatterySample] {
         try database.read { db in
             try Row.fetchAll(
                 db,
                 sql: """
                     SELECT measured_at, voltage_mv, amperage_ma, charge_percent FROM battery_samples
-                    WHERE device_id = ? AND measured_at >= ? ORDER BY measured_at, seq
+                    WHERE device_id = ? AND measured_at BETWEEN ? AND ? ORDER BY measured_at, seq
                     """,
-                arguments: [deviceID.uuidString, since.unixMilliseconds]
+                arguments: [deviceID.uuidString, start.unixMilliseconds, end.unixMilliseconds]
             ).map {
                 BatterySample(
                     at: Date(unixMilliseconds: $0["measured_at"]), voltageMV: $0["voltage_mv"],

@@ -12,10 +12,11 @@ public enum ChartSeries {
     /// Reduces samples in time order to at most `maxPoints` points, never merging samples
     /// across a gap. Fewer samples than that stay as they are.
     ///
-    /// Each segment gets points in proportion to its duration, and at least one, so the
-    /// count exceeds `maxPoints` only when there are more segments than that. A segment is
-    /// cut into buckets of equal duration, and each non-empty bucket gives one point at the
-    /// mean time of its samples.
+    /// Each segment gets one point, and more in proportion to its duration. At least half of
+    /// `maxPoints` is shared out by duration, so that many isolated samples, as from a Mac
+    /// waking up briefly at night, cannot flatten the long segments. Only then does the count
+    /// exceed `maxPoints`. A segment is cut into buckets of equal duration, and each non-empty
+    /// bucket gives one point at the mean time of its samples.
     public static func points(_ samples: [(Date, Double)], gap: TimeInterval = 180, maxPoints: Int = 500) -> [ChartPoint] {
         let segments = split(samples, gap: gap)
         if samples.count <= maxPoints {
@@ -46,17 +47,17 @@ public enum ChartSeries {
         return Swift.max(0, last.0.timeIntervalSince(first.0))
     }
 
-    /// Every segment gets one point; the points left over are shared out by duration, the
-    /// largest remainders first.
+    /// Every segment gets one point; the points left over, or half of the total if that is
+    /// more, are shared out by duration, the largest remainders first.
     private static func allot(_ total: Int, to durations: [TimeInterval]) -> [Int] {
         var counts = [Int](repeating: 1, count: durations.count)
         let sum = durations.reduce(0, +)
-        guard total > durations.count, sum > 0 else { return counts }
-        let spare = total - durations.count
+        let spare = Swift.max(total / 2, total > durations.count ? total - durations.count : 0)
+        guard spare > 0, sum > 0 else { return counts }
         let shares = durations.map { Double(spare) * $0 / sum }
         for i in counts.indices { counts[i] += Int(shares[i]) }
         let order = shares.indices.sorted { shares[$0] - shares[$0].rounded(.down) > shares[$1] - shares[$1].rounded(.down) }
-        for i in order.prefix(total - counts.reduce(0, +)) { counts[i] += 1 }
+        for i in order.prefix(spare + counts.count - counts.reduce(0, +)) { counts[i] += 1 }
         return counts
     }
 

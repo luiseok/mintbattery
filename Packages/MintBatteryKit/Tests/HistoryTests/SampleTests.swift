@@ -55,7 +55,7 @@ struct SampleTests {
         let phone = DeviceIdentity(kind: .iphone, serial: "TESTDEVICE01", hardwareModel: "iPhone16,1", osVersion: "27.0")
         #expect(try store.recordSample(reading(), of: phone, at: after(1)))
         #expect(try rowCount(store, "battery_samples") == 1)
-        #expect(try store.samples(deviceID: mac.id, since: start).isEmpty)
+        #expect(try store.samples(deviceID: mac.id, from: start, through: .distantFuture).isEmpty)
     }
 
     @Test func roundTripsSamplesAndKeepsUnreadValuesNil() throws {
@@ -67,7 +67,7 @@ struct SampleTests {
             try store.close()
         }
         let store = try folder.store()
-        #expect(try store.samples(deviceID: macID(store), since: start) == [
+        #expect(try store.samples(deviceID: macID(store), from: start, through: .distantFuture) == [
             BatterySample(at: start, voltageMV: 12_000, amperageMA: -500, chargePercent: 85),
             BatterySample(at: after(60), voltageMV: nil, amperageMA: -500, chargePercent: nil),
         ])
@@ -77,24 +77,28 @@ struct SampleTests {
         let store = try HistoryStore.inMemory(appVersion: "1.0.0")
         #expect(try store.recordSample(reading(voltage: 0, amperage: -1, charge: 101), of: Sample.mac(), at: start))
         #expect(try !store.recordSample(reading(voltage: -5, amperage: nil, charge: -1), of: Sample.mac(), at: after(60)))
-        let stored = try store.samples(deviceID: macID(store), since: start)
+        let stored = try store.samples(deviceID: macID(store), from: start, through: .distantFuture)
         #expect(stored == [BatterySample(at: start, voltageMV: nil, amperageMA: -1, chargePercent: nil)])
     }
 
     // MARK: - Reading
 
-    @Test func samplesStartAtSinceInclusiveOldestFirst() throws {
+    @Test func samplesAreWithinTheRangeOldestFirst() throws {
         let store = try HistoryStore.inMemory(appVersion: "1.0.0")
         // Recorded out of order, and two at the same time.
         for (offset, voltage) in [(120.0, 3), (0, 1), (60, 2), (60, 4)] {
             try store.recordSample(reading(voltage: voltage), of: Sample.mac(), at: after(offset))
         }
         let id = try macID(store)
-        #expect(try store.samples(deviceID: id, since: start).map(\.voltageMV) == [1, 2, 4, 3])
-        #expect(try store.samples(deviceID: id, since: after(60)).map(\.voltageMV) == [2, 4, 3])
-        #expect(try store.samples(deviceID: id, since: after(60.001)).map(\.voltageMV) == [3])
-        #expect(try store.samples(deviceID: id, since: after(121)).isEmpty)
-        #expect(try store.samples(deviceID: UUID(), since: start).isEmpty)
+        #expect(try store.samples(deviceID: id, from: start, through: .distantFuture).map(\.voltageMV) == [1, 2, 4, 3])
+        #expect(try store.samples(deviceID: id, from: after(60), through: .distantFuture).map(\.voltageMV) == [2, 4, 3])
+        #expect(try store.samples(deviceID: id, from: after(60.001), through: .distantFuture).map(\.voltageMV) == [3])
+        #expect(try store.samples(deviceID: id, from: after(121), through: .distantFuture).isEmpty)
+        #expect(try store.samples(deviceID: UUID(), from: start, through: .distantFuture).isEmpty)
+        // The end is included too. It keeps samples from a clock that was wrongly ahead out.
+        #expect(try store.samples(deviceID: id, from: start, through: after(60)).map(\.voltageMV) == [1, 2, 4])
+        #expect(try store.samples(deviceID: id, from: start, through: after(59.999)).map(\.voltageMV) == [1])
+        #expect(try store.samples(deviceID: id, from: after(60), through: start).isEmpty)
     }
 
     @Test func samplesBelongToOneDevice() throws {
@@ -103,8 +107,8 @@ struct SampleTests {
         try store.recordSample(reading(voltage: 1), of: Sample.mac(), at: start)
         try store.recordSample(reading(voltage: 2), of: other, at: start)
         let ids = try Dictionary(uniqueKeysWithValues: store.devices().map { ($0.serial, $0.id) })
-        #expect(try store.samples(deviceID: #require(ids["TESTDEVICE01"]), since: start).map(\.voltageMV) == [1])
-        #expect(try store.samples(deviceID: #require(ids["TESTDEVICE02"]), since: start).map(\.voltageMV) == [2])
+        #expect(try store.samples(deviceID: #require(ids["TESTDEVICE01"]), from: start, through: .distantFuture).map(\.voltageMV) == [1])
+        #expect(try store.samples(deviceID: #require(ids["TESTDEVICE02"]), from: start, through: .distantFuture).map(\.voltageMV) == [2])
     }
 
     // MARK: - Pruning
@@ -127,7 +131,7 @@ struct SampleTests {
 
         // The sample exactly 30 days old stays.
         for device in try store.devices() {
-            #expect(try store.samples(deviceID: device.id, since: start).map(\.voltageMV) == [30, 29])
+            #expect(try store.samples(deviceID: device.id, from: start, through: .distantFuture).map(\.voltageMV) == [30, 29])
         }
         let after = try ["devices", "battery_measurements", "storage_measurements"].map { try rowCount(store, $0) }
         #expect(after == before)
@@ -162,7 +166,7 @@ struct SampleTests {
         let id = try macID(store)
         try store.close()
         #expect(throws: (any Error).self) { try store.recordSample(reading(), of: Sample.mac(), at: start) }
-        #expect(throws: (any Error).self) { try store.samples(deviceID: id, since: start) }
+        #expect(throws: (any Error).self) { try store.samples(deviceID: id, from: start, through: .distantFuture) }
         #expect(throws: (any Error).self) { try store.pruneSamples(olderThan: start) }
     }
 }
