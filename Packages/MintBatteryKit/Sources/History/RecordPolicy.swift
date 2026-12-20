@@ -22,8 +22,11 @@ struct LastKnownStorage {
 enum RecordPolicy {
     static let interval: TimeInterval = 86_400
     /// Values come from the device. One that keeps changing them must not fill the disk. The limit
-    /// is for each serial number: it does not stop a device that connects under ever new ones.
+    /// is for each serial number.
     static let maxRecordsWithinADay = 50
+    /// For a device that connects under ever new serial numbers. This is more iPhones and iPads than
+    /// anybody connects for the first time in a day. Further ones are shown, but not recorded.
+    static let maxNewDevicesWithinADay = 200
 
     /// Capacity in mAh fluctuates on every read, so it is not a reason to record. A reading
     /// without any value is never recorded: it would only put off the next daily record.

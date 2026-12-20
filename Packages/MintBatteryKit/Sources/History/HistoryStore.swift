@@ -165,7 +165,7 @@ public final class HistoryStore: Sendable {
     }
 
     /// Creates or updates the row of a device and returns its ID, or nil without a usable
-    /// serial number. The kind is part of the identity: a phone claiming this Mac's serial
+    /// serial number or if too many devices are new, see `RecordPolicy`. The kind is part of the identity: a phone claiming this Mac's serial
     /// number must neither write into the Mac's history nor keep the Mac from being recorded.
     ///
     /// A value that could not be read never replaces a known one. A time a day or more before
@@ -174,6 +174,8 @@ public final class HistoryStore: Sendable {
     /// minute: readings can come every few seconds.
     static func saveDevice(_ d: DeviceIdentity, at now: Date, in db: Database) throws -> String? {
         guard let serial = DeviceText.serial(d.serial) else { return nil }
+        if d.kind != .mac, try deviceID(of: d, in: db) == nil,
+           try newDevicesWithinADay(of: now, in: db) >= RecordPolicy.maxNewDevicesWithinADay { return nil }
         try db.execute(
             sql: """
                 INSERT INTO devices (
@@ -203,6 +205,16 @@ public final class HistoryStore: Sendable {
                 "now": now.unixMilliseconds, "day": Int64(RecordPolicy.interval * 1_000),
             ])
         return try deviceID(of: d, in: db)
+    }
+
+    private static func newDevicesWithinADay(of date: Date, in db: Database) throws -> Int {
+        try Int.fetchOne(
+            db,
+            sql: """
+                SELECT count(*) FROM devices
+                WHERE kind <> 'mac' AND first_seen_at > :date - :day AND first_seen_at < :date + :day
+                """,
+            arguments: ["date": date.unixMilliseconds, "day": Int64(RecordPolicy.interval * 1_000)]) ?? 0
     }
 
     /// The ID of the stored device with this serial number and kind, if any.

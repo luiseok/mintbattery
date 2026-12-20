@@ -403,6 +403,29 @@ struct HistoryStoreTests {
         #expect(try record(200..<210, of: phone, at: after(day / 2)) == 0)
     }
 
+    /// A device that connects under ever new serial numbers must not fill the disk.
+    @Test func atMostTwoHundredNewDevicesADay() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        func phone(_ number: Int) -> DeviceIdentity {
+            DeviceIdentity(
+                kind: number % 2 == 0 ? .iphone : .ipad, serial: "TESTDEVICE\(number)", hardwareModel: "iPhone16,1",
+                osVersion: "26.1")
+        }
+        func record(_ numbers: Range<Int>, at date: Date) throws -> Int {
+            try numbers.count { try store.recordBattery(Sample.battery(), of: phone($0), at: date) }
+        }
+        #expect(try record(100..<310, at: start) == 200)
+        #expect(try store.devices().count == 200)
+        #expect(try !store.recordDetails(DeviceDetails(storageBytes: 1, isCellular: true), of: phone(305), at: after(1)))
+        #expect(try store.devices().count == 200)
+        // Known devices and this Mac go on.
+        #expect(try store.recordBattery(Sample.battery { $0.cycleCount = 110 }, of: phone(100), at: after(1)))
+        #expect(try store.recordBattery(Sample.battery(), of: Sample.mac(), at: after(1)))
+        // Setting the clock back makes no room, the next day does.
+        #expect(try record(400..<401, at: after(-day / 2)) == 0)
+        #expect(try record(400..<610, at: after(day)) == 200)
+    }
+
     @Test func roundingStoredTimesDoesNotDelayTheDailyRecord() throws {
         let store = try HistoryStore.inMemory(appVersion: "1.0.0")
         // Stored as .001, less than a day before the second call's unrounded time.
