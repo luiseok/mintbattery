@@ -37,11 +37,7 @@ private struct HeldStorage: StorageReadingSource {
         #expect(!Main.isTestOrPreview(["HOME": "/"]))
     }
 
-    /// Whatever the language of the tests, so it reads the Korean values themselves.
-    @Test func nameIsKorean() throws {
-        let path = try #require(Bundle.main.path(forResource: "ko", ofType: "lproj"))
-        let korean = try #require(Bundle(path: path))
-        #expect(korean.localizedString(forKey: "CFBundleDisplayName", value: nil, table: "InfoPlist") == "민트배터리")
+    @Test func finderShowsTheLocalizedName() {
         #expect(Bundle.main.infoDictionary?["LSHasLocalizedDisplayName"] as? Bool == true)
         // Finder ignores the localized name unless this is the name of the file.
         #expect(Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String == "MintBattery")

@@ -2,20 +2,23 @@ import Foundation
 import Measurement
 import Monitoring
 
-/// Turns measured values into text. The app passes no locale and follows the user's.
+/// Turns measured values into text. The app passes no locale and follows the user's. The locale
+/// decides about numbers and dates, but not about the language, which is always that of the app.
 enum Formatting {
     /// Decimal units, as for the size of a disk: "45.7TB", "940GB".
     static func bytes(_ count: Int64, locale: Locale = .current) -> String {
         let count = Double(count)
         // From 999.5, rounding to a whole number would give "1,000GB".
-        if count >= 999.5e9 { return number(count / 1e12, fractionDigits: 0...1, locale) + "TB" }
-        if count >= 999.5e6 { return number(count / 1e9, locale) + "GB" }
-        return number(count / 1e6, locale) + "MB"
+        if count >= 999.5e9 {
+            return String(localized: "\(number(count / 1e12, fractionDigits: 0...1, locale))TB", locale: locale)
+        }
+        if count >= 999.5e6 { return String(localized: "\(number(count / 1e9, locale))GB", locale: locale) }
+        return String(localized: "\(number(count / 1e6, locale))MB", locale: locale)
     }
 
     /// Binary units, as for the size of memory.
     static func memory(_ count: Int64, locale: Locale = .current) -> String {
-        number(Double(count) / 1_073_741_824, locale) + "GB"
+        String(localized: "\(number(Double(count) / 1_073_741_824, locale))GB", locale: locale)
     }
 
     static func health(_ health: HealthValue, locale: Locale = .current) -> String {

@@ -1,8 +1,8 @@
 import Foundation
 import Testing
 
-/// Texts of the app never use an interpunct, nor a character that looks like one. Separate items
-/// with a comma, or write "and".
+/// Texts of the app and the documents never use an interpunct or a bullet, nor a character that looks like
+/// one, in either language. Separate items with a comma, or write "and".
 struct InterpunctTests {
     private static let forbidden: Set<Unicode.Scalar> = [
         "\u{00B7}", "\u{0387}", "\u{2022}", "\u{2027}", "\u{2219}", "\u{22C5}", "\u{2E31}", "\u{30FB}", "\u{FF65}",
@@ -39,8 +39,13 @@ struct InterpunctTests {
             }
         }
         #expect(count > 10)
-        // The settings window shows it.
-        let notices = try String(contentsOf: root.appending(path: "THIRD_PARTY_NOTICES.md"), encoding: .utf8)
-        #expect(Self.interpuncts(in: notices).isEmpty)
+        // The settings window shows one of them.
+        let documents = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "md" }
+        #expect(documents.contains { $0.lastPathComponent == "THIRD_PARTY_NOTICES.md" })
+        for document in documents {
+            let found = Self.interpuncts(in: try String(contentsOf: document, encoding: .utf8))
+            #expect(found.isEmpty, "\(document.lastPathComponent)")
+        }
     }
 }
