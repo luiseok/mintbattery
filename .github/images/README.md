@@ -1,0 +1,1 @@
+The names MintBattery and 민트배터리, the logo in this folder, the app icon (`MintBattery/AppIcon.icon`), and the menu bar icon (`MintBattery/Assets.xcassets/MenuBarIcon.imageset`) are not covered by the Apache License 2.0 that applies to the code.
