@@ -24,7 +24,14 @@ extension Task where Success == Void, Failure == Never {
     }
 }
 
-@concurrent func offMainActor<T: Sendable>(_ body: @Sendable () -> T) async -> T { body() }
+/// For calls that wait for a disk or a device. Not on the threads of Swift concurrency: there are only
+/// as many as the Mac has cores, and while all of them wait, nothing else goes on.
+func offMainActor<T: Sendable, E: Error>(_ body: @escaping @Sendable () throws(E) -> T) async throws(E) -> T {
+    let result: Result<T, E> = await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: Result(catching: body)) }
+    }
+    return try result.get()
+}
 
 /// When something is due again.
 struct Schedule {

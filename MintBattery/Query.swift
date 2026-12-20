@@ -36,6 +36,13 @@ import Observation
     }
 }
 
-@concurrent nonisolated func offMainActor<T: Sendable>(_ body: @Sendable () throws -> T) async rethrows -> T {
-    try body()
+/// For calls that wait for the disk. Not on the threads of Swift concurrency: there are only as many as
+/// the Mac has cores, and while all of them wait, nothing else goes on.
+nonisolated func offMainActor<T: Sendable, E: Error>(
+    _ body: @escaping @Sendable () throws(E) -> T
+) async throws(E) -> T {
+    let result: Result<T, E> = await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: Result(catching: body)) }
+    }
+    return try result.get()
 }

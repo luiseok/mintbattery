@@ -601,10 +601,12 @@ struct USBMonitorTests {
         let (holds, hold) = AsyncStream<Void>.makeStream()
         let release = DispatchSemaphore(value: 0)
         let database = store.database
-        let blocked = Task.detached {
-            try database.write { _ in
-                hold.finish()
-                release.wait()
+        let blocked = Task {
+            try await offMainActor {
+                try database.write { _ in
+                    hold.finish()
+                    release.wait()
+                }
             }
         }
         for await _ in holds {}
