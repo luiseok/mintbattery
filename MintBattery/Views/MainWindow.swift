@@ -22,7 +22,7 @@ struct MainWindow: View {
                 }
             }
         }
-        .frame(minWidth: 620, minHeight: 360)   // the history tab beside the widest sidebar needs 605
+        .frame(minWidth: 640, minHeight: 360)   // the history tab beside the widest sidebar needs 639
         .background(WindowProbe.visibility { model.isWindowVisible = $0 })
         .task(id: model.revisionToShow) {
             guard model.revisionToShow != nil else { return }

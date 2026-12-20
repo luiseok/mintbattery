@@ -176,12 +176,16 @@ private struct RecordTable<Record: Identifiable>: View {
     @State private var limit = 50
 
     var body: some View {
+        let rows = records.prefix(limit).map { (record: $0, values: values($0)) }
+        let widths = columns.indices.map { column in
+            Self.longestWord(Set(rows.compactMap { $0.values[column] } + [columns[column]]))
+        }
         Section(title) {
-            line(String(localized: "측정 일시"), columns)
+            line(String(localized: "측정 일시"), columns, widths)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)   // every row names its values
-            ForEach(records.prefix(limit)) { record in
-                row(Formatting.recordedAt(record[keyPath: time]), values(record))
+            ForEach(rows, id: \.record.id) { record, values in
+                row(Formatting.recordedAt(record[keyPath: time]), values, widths)
                 // Between this record and the older one below it.
                 if let isAfterChange, record[keyPath: isAfterChange] {
                     Text("배터리 교체 감지").foregroundStyle(.secondary)
@@ -191,8 +195,15 @@ private struct RecordTable<Record: Identifiable>: View {
         }
     }
 
-    private func row(_ time: String, _ values: [String?]) -> some View {
-        line(time, values)
+    /// The width of the longest word, such as "Recommended". In a narrower column it would be broken.
+    private static func longestWord(_ texts: Set<String>) -> CGFloat {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        return texts.flatMap { $0.split(separator: " ") }
+            .map { (String($0) as NSString).size(withAttributes: [.font: font]).width.rounded(.up) }.max() ?? 0
+    }
+
+    private func row(_ time: String, _ values: [String?], _ widths: [CGFloat]) -> some View {
+        line(time, values, widths)
             .monospacedDigit()
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isStaticText)
@@ -202,12 +213,12 @@ private struct RecordTable<Record: Identifiable>: View {
                     .joined(separator: ", "))
     }
 
-    private func line(_ time: String, _ values: [String?]) -> some View {
+    private func line(_ time: String, _ values: [String?], _ widths: [CGFloat]) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             // On one line if there is room; date and time below each other in the smallest window.
             Text(time).frame(minWidth: 85, maxWidth: 165, alignment: .leading).layoutPriority(1)
             ForEach(values.indices, id: \.self) {
-                Text(values[$0] ?? "").frame(minWidth: 58, maxWidth: .infinity, alignment: .leading)
+                Text(values[$0] ?? "").frame(minWidth: max(58, widths[$0]), maxWidth: .infinity, alignment: .leading)
             }
         }
     }
