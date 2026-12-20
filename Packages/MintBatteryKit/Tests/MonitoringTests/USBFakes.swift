@@ -70,9 +70,9 @@ final class FakeUSB: USBDeviceSource {
     }
 
     func attachedDevices() async -> [USBAttachment]? {
-        let (attached, gate) = state.withLock {
-            defer { $0.listGate = nil }
-            return ($0.attached, $0.listGate)
+        let (attached, gate) = state.withLock { state in
+            defer { state.listGate = nil }
+            return (state.attached, state.listGate)
         }
         await gate?.pass()
         return attached
