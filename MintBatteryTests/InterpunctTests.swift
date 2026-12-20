@@ -39,13 +39,13 @@ struct InterpunctTests {
             }
         }
         #expect(count > 10)
-        // The settings window shows one of them.
-        let documents = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "md" }
-        #expect(documents.contains { $0.lastPathComponent == "THIRD_PARTY_NOTICES.md" })
-        for document in documents {
-            let found = Self.interpuncts(in: try String(contentsOf: document, encoding: .utf8))
-            #expect(found.isEmpty, "\(document.lastPathComponent)")
+        // By name, because the folder can also have notes that are not part of the repository.
+        for document in [
+            "README.md", "README.en.md", "PRIVACY.md", "CONTRIBUTING.md", "CLAUDE.md", "THIRD_PARTY_NOTICES.md",
+            ".github/images/README.md",
+        ] {
+            let found = Self.interpuncts(in: try String(contentsOf: root.appending(path: document), encoding: .utf8))
+            #expect(found.isEmpty, "\(document)")
         }
     }
 }
