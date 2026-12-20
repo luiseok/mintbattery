@@ -8,7 +8,7 @@ struct DeviceNamingTests {
     private func device(_ model: String, serial: String, kind: DeviceKind = .iphone) -> DeviceRecord {
         DeviceRecord(
             id: UUID(), kind: kind, serial: serial, hardwareModel: model, chip: nil, memoryBytes: nil,
-            storageBytes: nil, firstSeenAt: .distantPast, lastSeenAt: .distantPast)
+            storageBytes: nil, storageModel: nil, storageManufacturer: nil, isCellular: nil, firstSeenAt: .distantPast, lastSeenAt: .distantPast)
     }
 
     private func names(_ devices: [DeviceRecord]) -> [String?] {

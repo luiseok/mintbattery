@@ -57,7 +57,8 @@ public final class HistoryStore: Sendable {
             guard let deviceID = try Self.saveDevice(device, at: m.measuredAt, in: db) else { return false }
             guard try RecordPolicy.shouldRecord(
                 m, last: Self.lastKnownBattery(deviceID: deviceID, in: db),
-                recordsWithinADay: Self.recordsWithinADay(of: m.measuredAt, deviceID: deviceID, in: db)
+                recordsWithinADay: Self.recordsWithinADay(
+                    of: m.measuredAt, in: "battery_measurements", deviceID: deviceID, db)
             ) else { return false }
             try db.execute(
                 sql: """
@@ -105,6 +106,64 @@ public final class HistoryStore: Sendable {
         }
     }
 
+    /// Stores what an iPhone or iPad says about itself and its storage, and returns whether any of it
+    /// was new. The storage gets a record only then.
+    @discardableResult
+    public func recordDetails(_ details: DeviceDetails, of d: DeviceIdentity, at: Date) throws -> Bool {
+        let now = at.inWholeMilliseconds
+        var d = d
+        d.add(details)
+        let new = DeviceDetails(
+            storageBytes: d.storageBytes, storageModel: DeviceText.other(d.storageModel),
+            storageManufacturer: DeviceText.other(d.storageManufacturer))
+        return try database.write { [d] db in
+            let wasCellular = try Self.deviceID(of: d, in: db).flatMap { try Self.isCellular(deviceID: $0, in: db) }
+            guard let deviceID = try Self.saveDevice(d, at: now, in: db) else { return false }
+            guard try RecordPolicy.shouldRecord(
+                storage: new, known: Self.knownStorage(deviceID: deviceID, in: db),
+                recordsWithinADay: Self.recordsWithinADay(of: now, in: "storage_parts", deviceID: deviceID, db)
+            ) else { return d.isCellular != nil && d.isCellular != wasCellular }
+            try db.execute(
+                sql: """
+                    INSERT INTO storage_parts (
+                        id, device_id, measured_at, model, manufacturer, capacity_bytes, os_version, app_version)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    UUID().uuidString, deviceID, now.unixMilliseconds, new.storageModel, new.storageManufacturer,
+                    new.storageBytes, DeviceText.osVersion(d.osVersion), appVersion,
+                ])
+            try Self.markSeen(deviceID: deviceID, at: now, in: db)
+            return true
+        }
+    }
+
+    /// What was recorded of an iPhone or iPad. Empty if nothing was.
+    public func knownDetails(of d: DeviceIdentity) throws -> DeviceDetails {
+        try database.read { db in
+            guard let deviceID = try Self.deviceID(of: d, in: db) else { return DeviceDetails() }
+            var details = try Self.knownStorage(deviceID: deviceID, in: db)
+            details.isCellular = try Self.isCellular(deviceID: deviceID, in: db)
+            return details
+        }
+    }
+
+    private static func isCellular(deviceID: String, in db: Database) throws -> Bool? {
+        try Bool.fetchOne(db, sql: "SELECT is_cellular FROM devices WHERE id = ?", arguments: [deviceID])
+    }
+
+    /// Empty if none was recorded.
+    private static func knownStorage(deviceID: String, in db: Database) throws -> DeviceDetails {
+        try Row.fetchAll(
+            db,
+            sql: "SELECT model, manufacturer, capacity_bytes FROM storage_parts WHERE device_id = ? ORDER BY seq",
+            arguments: [deviceID]
+        ).reduce(DeviceDetails()) { known, row in
+            known.followed(by: DeviceDetails(
+                storageBytes: row["capacity_bytes"], storageModel: row["model"], storageManufacturer: row["manufacturer"]))
+        }
+    }
+
     /// Creates or updates the row of a device and returns its ID, or nil without a usable
     /// serial number. The kind is part of the identity: a phone claiming this Mac's serial
     /// number must neither write into the Mac's history nor keep the Mac from being recorded.
@@ -118,13 +177,15 @@ public final class HistoryStore: Sendable {
         try db.execute(
             sql: """
                 INSERT INTO devices (
-                    id, kind, serial, hardware_model, chip, memory_bytes, storage_bytes, first_seen_at, last_seen_at)
-                VALUES (:id, :kind, :serial, :model, :chip, :memory, :storage, :now, :now)
+                    id, kind, serial, hardware_model, chip, memory_bytes, storage_bytes, is_cellular,
+                    first_seen_at, last_seen_at)
+                VALUES (:id, :kind, :serial, :model, :chip, :memory, :storage, :cellular, :now, :now)
                 ON CONFLICT (serial, kind) DO UPDATE SET
                     hardware_model = coalesce(excluded.hardware_model, hardware_model),
                     chip = coalesce(excluded.chip, chip),
                     memory_bytes = coalesce(excluded.memory_bytes, memory_bytes),
                     storage_bytes = coalesce(excluded.storage_bytes, storage_bytes),
+                    is_cellular = coalesce(excluded.is_cellular, is_cellular),
                     first_seen_at = iif(:now <= last_seen_at - :day, min(:now, first_seen_at), first_seen_at),
                     last_seen_at = iif(:now <= last_seen_at - :day, :now, max(:now, last_seen_at))
                 WHERE :now >= last_seen_at + 60000
@@ -133,11 +194,12 @@ public final class HistoryStore: Sendable {
                     OR coalesce(excluded.chip, chip) IS NOT chip
                     OR coalesce(excluded.memory_bytes, memory_bytes) IS NOT memory_bytes
                     OR coalesce(excluded.storage_bytes, storage_bytes) IS NOT storage_bytes
+                    OR coalesce(excluded.is_cellular, is_cellular) IS NOT is_cellular
                 """,
             arguments: [
                 "id": UUID().uuidString, "kind": d.kind.rawValue, "serial": serial,
                 "model": DeviceText.other(d.hardwareModel), "chip": DeviceText.other(d.chip),
-                "memory": d.memoryBytes, "storage": d.storageBytes,
+                "memory": d.memoryBytes, "storage": d.storageBytes, "cellular": d.isCellular,
                 "now": now.unixMilliseconds, "day": Int64(RecordPolicy.interval * 1_000),
             ])
         return try deviceID(of: d, in: db)
@@ -182,11 +244,13 @@ public final class HistoryStore: Sendable {
         }
     }
 
-    private static func recordsWithinADay(of date: Date, deviceID: String, in db: Database) throws -> Int {
+    private static func recordsWithinADay(
+        of date: Date, in table: String, deviceID: String, _ db: Database
+    ) throws -> Int {
         try Int.fetchOne(
             db,
             sql: """
-                SELECT count(*) FROM battery_measurements
+                SELECT count(*) FROM \(table)
                 WHERE device_id = :device AND measured_at > :date - :day AND measured_at < :date + :day
                 """,
             arguments: [
@@ -232,7 +296,9 @@ public final class HistoryStore: Sendable {
     /// Every device, first seen first.
     public func devices() throws -> [DeviceRecord] {
         try database.read { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM devices ORDER BY first_seen_at, id").map(DeviceRecord.init(row:))
+            try Row.fetchAll(db, sql: "SELECT * FROM devices ORDER BY first_seen_at, id").map { row in
+                try DeviceRecord(row: row, storage: Self.knownStorage(deviceID: row["id"], in: db))
+            }
         }
     }
 

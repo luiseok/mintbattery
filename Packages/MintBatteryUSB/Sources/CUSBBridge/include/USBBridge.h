@@ -37,6 +37,11 @@ void mb_usb_close(mb_usb_device_t *device);
 /// computer asks its user whether to trust it.
 mb_usb_result_t mb_usb_read(mb_usb_device_t *device, char **xml, size_t *length);
 
+/// Reads what does not change and what the battery counts without: TelephonyCapability,
+/// TotalDiskCapacity, and Model and Manufacturer of the storage. Any of them can be missing. It is
+/// apart from `mb_usb_read`, because a device that does not answer holds it up. `*xml` is as there.
+mb_usb_result_t mb_usb_read_details(mb_usb_device_t *device, char **xml, size_t *length);
+
 void mb_usb_free(void *memory);
 
 /// Calls `callback` from another thread whenever a device is plugged in or unplugged, for as long

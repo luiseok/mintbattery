@@ -50,6 +50,14 @@ enum RecordPolicy {
         return new.percentageUsed != last.percentageUsed || isDue(last: last.measuredAt, now: now)
     }
 
+    /// Once, and again only after a change: nothing else about it can be read. `known` is empty
+    /// before the first record.
+    static func shouldRecord(
+        storage new: DeviceDetails, known: DeviceDetails, recordsWithinADay: @autoclosure () throws -> Int
+    ) rethrows -> Bool {
+        try known.followed(by: new) != known && recordsWithinADay() < maxRecordsWithinADay
+    }
+
     /// A value that could not be read is not a change; one read for the first time is.
     private static func isChange<T: Equatable>(_ new: T?, from last: T?) -> Bool {
         new != nil && new != last

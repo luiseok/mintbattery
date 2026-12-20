@@ -155,6 +155,101 @@ struct FakeServiceTests {
         #expect(service.requests.filter { $0 == "StartSession" }.count == 1)
     }
 
+    /// As devices answer. The numbers that identify the storage stay in C.
+    private var storage: [String: Any] { [
+        "Model Number": "TESTSSD01", "Serial Number": "TESTSTORAGE01",
+        "Controller Characteristics": ["vendor-name": "TESTVENDOR      ", "controller-unique-id": "TESTSTORAGE01"],
+    ] }
+
+    /// With everything there is to know.
+    private func pad() -> FakeUSBService.Device {
+        var pad = device()
+        pad.identity.merge(["TotalDiskCapacity": 256_000_000_000, "TelephonyCapability": true] as [String: Any]) { $1 }
+        pad.registry["IONVMeController"] = storage
+        return pad
+    }
+
+    private func readDetails(_ device: FakeUSBService.Device) async throws -> DeviceDetails? {
+        service.plugIn("TESTUDID01", device)
+        let session = source.session(for: USBAttachment(udid: "TESTUDID01", connection: 1))
+        defer { session.close() }
+        // The battery is read before and after, with the same session.
+        #expect(try await session.read().ok().battery?.cycleCount == 109)
+        let details = await session.readDetails()
+        #expect(try await session.read().ok().battery?.cycleCount == 109)
+        return details
+    }
+
+    @Test func readsTheDetails() async throws {
+        #expect(try await readDetails(pad()) == DeviceDetails(
+            storageBytes: 256_000_000_000, storageModel: "TESTSSD01", storageManufacturer: "TESTVENDOR", isCellular: true))
+        #expect(try await readDetails(device()) == DeviceDetails())
+
+        // A reading of the battery does not wait for them.
+        service.reset()
+        service.plugIn("TESTUDID01", pad())
+        let handle = try #require(mb_usb_open("TESTUDID01", 1))
+        defer { mb_usb_close(handle) }
+        var xml: UnsafeMutablePointer<CChar>?
+        var length = 0
+        #expect(mb_usb_read(handle, &xml, &length) == MB_USB_OK)
+        mb_usb_free(xml)
+        #expect(!service.requests.contains { $0.contains("Capa") || $0.contains("NVMe") })
+
+        #expect(mb_usb_read_details(handle, &xml, &length) == MB_USB_OK)
+        defer { mb_usb_free(xml) }
+        let text = String(decoding: Data(bytes: try #require(xml), count: length), as: UTF8.self)
+        #expect(text.contains("TESTSSD01") && !text.contains("TESTSTORAGE01"))
+    }
+
+    /// What was read before counts, and nothing is asked after it.
+    @Test func lostConnectionsEndTheDetails() async throws {
+        for (step, expected) in [
+            ("GetValue TelephonyCapability", DeviceDetails()), ("GetValue TotalDiskCapacity", DeviceDetails(isCellular: true)),
+            ("IORegistry IONVMeController", DeviceDetails(storageBytes: 256_000_000_000, isCellular: true)),
+        ] {
+            var odd = pad()
+            odd.dropped = [step]
+            #expect(try await readDetails(odd) == expected, "\(step)")
+            odd.dropped = []
+            odd.raw = [step: FakeUSBService.frame(Data("not a property list".utf8))]
+            #expect(try await readDetails(odd) == expected, "\(step)")
+        }
+    }
+
+    @Test func refusedDetailsAreLeftOut() async throws {
+        for error in ["MissingValue", "GetProhibited", "InvalidService"] {
+            var odd = pad()
+            odd.raw["GetValue TotalDiskCapacity"] = FakeUSBService.frame(
+                FakeUSBService.xml(["Request": "GetValue", "Error": error]))
+            #expect(try await readDetails(odd) == DeviceDetails(
+                storageModel: "TESTSSD01", storageManufacturer: "TESTVENDOR", isCellular: true), "\(error)")
+        }
+    }
+
+    @Test func oddStorageIsNoProblem() async throws {
+        for odd in [["Model Number": 5, "Controller Characteristics": "none"], ["Other": true],
+                    ["Controller Characteristics": ["vendor-name": ["a"]]]] as [[String: Any]] {
+            var other = device()
+            other.registry["IONVMeController"] = odd
+            #expect(try await readDetails(other) == DeviceDetails())
+        }
+    }
+
+    /// It is not asked again for trust because of them.
+    @Test func detailsNeverAskForTrust() async throws {
+        var new = pad()
+        new.record = FakeUSBService.xml(["HostID": "TESTHOST"])
+        new.trustedHost = nil
+        new.identity["DevicePublicKey"] = Data(Self.publicKey.utf8)
+        service.reset()
+        service.plugIn("TESTUDID01", new)
+        let session = source.session(for: USBAttachment(udid: "TESTUDID01", connection: 1))
+        defer { session.close() }
+        #expect(await session.readDetails() == nil)
+        #expect(!service.requests.contains("Pair"))
+    }
+
     @Test func otherEntriesAreTried() async throws {
         var old = device()
         old.registry = ["AppleSmartBattery": [:], "AppleARMPMUCharger": battery]

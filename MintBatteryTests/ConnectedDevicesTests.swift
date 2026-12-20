@@ -15,6 +15,7 @@ final class FakePhones: USBDeviceSource {
             reads.withLock { $0 += 1 }
             return result
         }
+        func readDetails() async -> DeviceDetails? { nil }
         func close() {}
     }
 

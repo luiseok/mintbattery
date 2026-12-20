@@ -36,6 +36,8 @@ public protocol USBDeviceSource: Sendable {
 public protocol USBSession: Sendable {
     /// May take as long as the device wants, and cannot be cancelled.
     func read() async -> USBReadResult
+    /// What does not change. Nil if the device did not say anything. As slow as it wants, too.
+    func readDetails() async -> DeviceDetails?
     /// Returns at once. What belongs to the session is freed when a running read has ended.
     func close()
 }

@@ -44,6 +44,37 @@ struct IOSDeviceTests {
         if isOther { #expect(DeviceIdentity(iosProperties: properties) == nil) }
     }
 
+    @Test func details() {
+        // As devices send them, with spaces at the end.
+        let details = DeviceDetails(iosProperties: [
+            "TotalDiskCapacity": 256_000_000_000, "TelephonyCapability": true, "Model": "TESTSSD01",
+            "Manufacturer": "TESTVENDOR      ",
+        ])
+        #expect(details == DeviceDetails(
+            storageBytes: 256_000_000_000, storageModel: "TESTSSD01", storageManufacturer: "TESTVENDOR", isCellular: true))
+        #expect(DeviceDetails(iosProperties: ["TelephonyCapability": false]) == DeviceDetails(isCellular: false))
+        #expect(DeviceDetails(iosProperties: [:]) == DeviceDetails())
+
+        var identity = DeviceIdentity(kind: .ipad, serial: "TESTDEVICE01", hardwareModel: "iPad13,6", osVersion: "27.4")
+        identity.add(details)
+        #expect(identity.storageModel == "TESTSSD01" && identity.storageManufacturer == "TESTVENDOR")
+        #expect(identity.storageBytes == 256_000_000_000 && identity.isCellular == true)
+        #expect(identity.serial == "TESTDEVICE01")
+    }
+
+    @Test func oddDetailsCountAsUnread() {
+        let long = String(repeating: "X", count: 129)
+        let odd: [Any] = [
+            "", " ", -1, 5, 0.5, Double.infinity, Double.nan, UInt64.max, Int64.max, Data(), [1], ["a": 1], long,
+        ]
+        for value in odd {
+            let details = DeviceDetails(iosProperties: [
+                "TotalDiskCapacity": value, "TelephonyCapability": value, "Model": value, "Manufacturer": value,
+            ])
+            #expect(details == DeviceDetails(), "\(value)")
+        }
+    }
+
     @Test func nameAndSerialCanBeMissing() {
         for value: Any? in [nil, "", " \n", 17, String(repeating: "X", count: 129)] {
             var properties: [String: Any] = phone

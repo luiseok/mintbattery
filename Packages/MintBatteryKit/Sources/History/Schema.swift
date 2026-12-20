@@ -11,6 +11,7 @@ enum Schema {
     static let migrator: DatabaseMigrator = {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { try $0.execute(sql: v1) }
+        migrator.registerMigration("v2") { try $0.execute(sql: v2) }
         return migrator
     }()
 
@@ -82,5 +83,27 @@ enum Schema {
         CREATE INDEX battery_samples_by_time ON battery_samples (device_id, measured_at);
 
         PRAGMA user_version = 1;
+        """
+
+    /// `storage_parts` has which storage an iPhone or iPad has: a row at first, and one when a value
+    /// changed. They do not say how worn it is, which `storage_measurements` is for.
+    private static let v2 = """
+        ALTER TABLE devices ADD COLUMN is_cellular INTEGER CHECK (is_cellular IN (0, 1));
+
+        CREATE TABLE storage_parts (
+            seq INTEGER PRIMARY KEY,
+            id TEXT NOT NULL UNIQUE,
+            device_id TEXT NOT NULL REFERENCES devices (id) ON DELETE CASCADE,
+            measured_at INTEGER NOT NULL,
+            model TEXT,
+            manufacturer TEXT,
+            capacity_bytes INTEGER CHECK (capacity_bytes > 0),
+            os_version TEXT NOT NULL,
+            app_version TEXT NOT NULL,
+            CHECK (model IS NOT NULL OR manufacturer IS NOT NULL OR capacity_bytes IS NOT NULL)
+        ) STRICT;
+        CREATE INDEX storage_parts_by_device ON storage_parts (device_id);
+
+        PRAGMA user_version = 2;
         """
 }

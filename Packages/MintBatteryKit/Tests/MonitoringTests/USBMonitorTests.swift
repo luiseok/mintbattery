@@ -94,6 +94,111 @@ struct USBMonitorTests {
         #expect(!row.rawValues.contains("Test Phone"))
     }
 
+    private let details = DeviceDetails(
+        storageBytes: 256_000_000_000, storageModel: "TESTSSD01", storageManufacturer: "TESTVENDOR", isCellular: false)
+
+    private func details(of identity: DeviceIdentity?) -> DeviceDetails? {
+        identity.map {
+            DeviceDetails(
+                storageBytes: $0.storageBytes, storageModel: $0.storageModel, storageManufacturer: $0.storageManufacturer,
+                isCellular: $0.isCellular)
+        }
+    }
+
+    @Test func detailsAreAskedForOnceAndRecorded() async throws {
+        usb.answer(phone, .ok(identity(), try reading()))
+        usb.answerDetails(phone, details)
+        usb.plugIn(phone)
+        for hours in 0..<3 { await monitor.tick(now: after(Double(hours) * hour)) }
+        #expect(usb.reads(phone) == 3 && usb.sessions(phone).map(\.detailReads) == [1])
+        // The values stay although the later readings do not have them.
+        #expect(details(of: monitor.devices.first?.identity) == details)
+        #expect(details(of: monitor.identities[phone]) == details)
+        let device = try #require(try store.devices().first)
+        #expect(device.storageModel == "TESTSSD01" && device.storageBytes == 256_000_000_000 && device.isCellular == false)
+        #expect(try rows().count == 1)
+        #expect(monitor.historyRevision == 2)      // the battery and the details
+
+        // A new history has them too.
+        try store.deleteDevice(id: device.id)
+        await monitor.startNewHistory(udid: phone, now: after(4 * hour))
+        #expect(try store.devices().first?.storageModel == "TESTSSD01")
+        #expect(usb.sessions(phone).map(\.detailReads) == [1])
+    }
+
+    @Test func missingDetailsAreAskedForAgainAfterAnHour() async throws {
+        usb.answer(phone, .ok(identity(), try reading()))
+        usb.plugIn(phone)
+        monitor.isVisible = true
+        await monitor.tick(now: start)
+        usb.answerDetails(phone, DeviceDetails(isCellular: false))
+        await monitor.tick(now: after(5))
+        #expect(usb.sessions(phone).map(\.detailReads) == [1])
+        await monitor.tick(now: after(hour))
+        #expect(usb.sessions(phone).map(\.detailReads) == [2])
+        #expect(monitor.historyRevision == 2)      // the views learn also of this one value
+        usb.answerDetails(phone, details)
+        for hours in 2..<5 { await monitor.tick(now: after(Double(hours) * hour)) }
+        #expect(usb.sessions(phone).map(\.detailReads) == [3])
+        #expect(details(of: monitor.devices.first?.identity) == details)
+    }
+
+    /// Like those of the device while it is not connected.
+    @Test func recordedDetailsAreShownUntilTheDeviceAnswers() async throws {
+        try store.recordDetails(details, of: identity(), at: start)
+        usb.answer(phone, .ok(identity(), try reading()))
+        usb.plugIn(phone)
+        await monitor.tick(now: after(hour))
+        #expect(details(of: monitor.devices.first?.identity) == details)
+
+        // Nothing of the old storage is shown beside the new one.
+        usb.answerDetails(phone, DeviceDetails(storageModel: "TESTSSD02"))
+        await monitor.tick(now: after(2 * hour))
+        #expect(details(of: monitor.devices.first?.identity) == DeviceDetails(storageModel: "TESTSSD02", isCellular: false))
+    }
+
+    @Test func detailsCountWithoutABattery() async throws {
+        usb.answer(phone, .ok(identity(), nil))
+        usb.answerDetails(phone, details)
+        usb.plugIn(phone)
+        await monitor.tick(now: start)
+        #expect(try store.devices().first?.storageModel == "TESTSSD01")
+        #expect(monitor.historyRevision == 1)
+    }
+
+    @Test func detailsAreShownWhenSavingFails() async throws {
+        usb.answer(phone, .ok(identity(), try reading()))
+        usb.answerDetails(phone, details)
+        usb.plugIn(phone)
+        try store.close()
+        await monitor.tick(now: start)
+        #expect(details(of: monitor.devices.first?.identity) == details)
+    }
+
+    /// The battery counts without them.
+    @Test func aDeviceThatDoesNotAnswerAboutItsDetailsIsMeasured() async throws {
+        let monitor = impatient()
+        let gate = Gate()
+        usb.answer(phone, .ok(identity(), try reading()))
+        usb.holdDetails(phone, at: gate)
+        usb.plugIn(phone)
+        await monitor.tick(now: start)
+        #expect(monitor.devices.first?.state == .ready && monitor.devices.first?.battery != nil)
+        #expect(try rows().count == 1)
+
+        // Nothing else is asked until the question has ended. If that takes long, it is shown.
+        await monitor.tick(now: after(59))
+        #expect(usb.reads(phone) == 1 && monitor.devices.first?.state == .ready)
+        await monitor.tick(now: after(60))
+        #expect(usb.reads(phone) == 1 && monitor.devices.first?.state == .unresponsive)
+        usb.holdDetails(phone, at: nil)
+        gate.open()
+        while monitor.isBusy(udid: phone) { await Task.yield() }
+        await monitor.tick(now: after(2 * hour))
+        #expect(usb.reads(phone) == 2 && monitor.devices.first?.state == .ready)
+        #expect(usb.sessions(phone).first?.overlapped == false)
+    }
+
     @Test func changesAndDaysAreRecorded() async throws {
         try plugIn()
         await monitor.tick(now: start)

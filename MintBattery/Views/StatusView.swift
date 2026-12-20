@@ -49,8 +49,7 @@ private struct MacStatus: View {
 
     @ViewBuilder private var storage: some View {
         if let storage = mac.storage {
-            if let manufacturer = storage.manufacturer { ValueRow("제조사", manufacturer) }
-            if let model = storage.model { ValueRow("모델명", model) }
+            StorageNameRows(manufacturer: storage.manufacturer, model: storage.model)
             ValueRow("수명 사용률", Formatting.percent(Double(storage.percentageUsed)))
             ValueRow("누적 쓰기량", Formatting.bytes(storage.bytesWritten))
             ValueRow("누적 사용 시간", Formatting.hours(Int(storage.powerOnHours)))
@@ -76,7 +75,10 @@ private struct ConnectedStatus: View {
                     if device.identity != nil { battery } else if device.state == .reading { ReadingRow() }
                 }
                 ChargeSection(battery: device.battery)
-                if let identity = device.identity { DeviceSection(identity: identity) }
+                if let identity = device.identity {
+                    StorageSection(identity: identity)
+                    DeviceSection(identity: identity)
+                }
             }
             .formStyle(.grouped)
             CheckedFooter(model: model, health: device.health)
@@ -145,7 +147,9 @@ private struct PastStatus: View {
                         Text("아직 기록이 없습니다.").foregroundStyle(.secondary)
                     }
                 }
-                DeviceSection(identity: DeviceIdentity(device.record))
+                let identity = DeviceIdentity(device.record)
+                StorageSection(identity: identity)
+                DeviceSection(identity: identity)
             }
             .formStyle(.grouped)
             if let last {
@@ -163,7 +167,8 @@ extension DeviceIdentity {
     fileprivate init(_ record: DeviceRecord) {
         self.init(
             kind: record.kind, serial: record.serial, hardwareModel: record.hardwareModel, chip: record.chip,
-            memoryBytes: record.memoryBytes, storageBytes: record.storageBytes, osVersion: "")
+            memoryBytes: record.memoryBytes, storageBytes: record.storageBytes, storageModel: record.storageModel,
+            storageManufacturer: record.storageManufacturer, isCellular: record.isCellular, osVersion: "")
     }
 }
 
@@ -182,6 +187,28 @@ private struct ChargeSection: View {
     }
 }
 
+private struct StorageNameRows: View {
+    let manufacturer, model: String?
+
+    var body: some View {
+        if let manufacturer { ValueRow("제조사", manufacturer) }
+        if let model { ValueRow("모델명", model) }
+    }
+}
+
+/// Of an iPhone or iPad. Its capacity is among the values of the device, as for a Mac.
+private struct StorageSection: View {
+    let identity: DeviceIdentity
+
+    var body: some View {
+        if identity.storageManufacturer != nil || identity.storageModel != nil {
+            Section("저장 장치") {
+                StorageNameRows(manufacturer: identity.storageManufacturer, model: identity.storageModel)
+            }
+        }
+    }
+}
+
 private struct DeviceSection: View {
     let identity: DeviceIdentity
 
@@ -192,6 +219,10 @@ private struct DeviceSection: View {
             if let chip = identity.chip { ValueRow("칩", chip) }
             if let memory = identity.memoryBytes { ValueRow("메모리", Formatting.memory(memory)) }
             if let storage = identity.storageBytes { ValueRow("저장 용량", Formatting.bytes(storage)) }
+            // Every iPhone is.
+            if identity.kind == .ipad, let isCellular = identity.isCellular {
+                ValueRow("셀룰러", isCellular ? String(localized: "지원") : String(localized: "지원 안 함"))
+            }
             if let serial = identity.serial { SerialRow(serial: serial) }
         }
     }

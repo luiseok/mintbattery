@@ -13,7 +13,7 @@ final class FakeUSBService: Sendable {
             "DeviceName": "Test Phone", "ProductType": "iPhone16,1", "ProductVersion": "26.1",
             "SerialNumber": "TESTDEVICE01",
         ]
-        /// By the name of the entry.
+        /// By the name or the class of the entry.
         var registry: [String: [String: Any]] = [:]
         /// The pair record that the Mac has.
         var record: Data? = FakeUSBService.xml(["HostID": "TESTHOST"])
@@ -161,7 +161,7 @@ final class FakeUSBService: Sendable {
     /// Returns false when the connection is to end.
     private func answer(_ request: [String: Any], _ isLockdown: Bool, _ udid: String, _ client: Int32) -> Bool {
         let name = request["Request"] as? String ?? ""
-        let detail = request["Key"] as? String ?? request["EntryName"] as? String
+        let detail = request["Key"] as? String ?? request["EntryName"] as? String ?? request["EntryClass"] as? String
         let label = [name, detail].compactMap(\.self).joined(separator: " ")
         guard let device = state.withLock({
             $0.requests.append(label)

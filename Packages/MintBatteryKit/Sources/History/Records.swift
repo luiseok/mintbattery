@@ -11,6 +11,10 @@ public struct DeviceRecord: Identifiable, Equatable, Sendable {
     public let chip: String?
     public let memoryBytes: Int64?
     public let storageBytes: Int64?
+    /// Of an iPhone or iPad. For a Mac, its `StorageMeasurement`s have them.
+    public let storageModel: String?
+    public let storageManufacturer: String?
+    public let isCellular: Bool?
     public let firstSeenAt: Date
     public let lastSeenAt: Date
 }
@@ -39,14 +43,18 @@ public struct StorageMeasurement: Identifiable, Equatable, Sendable {
 // Row decoding. Columns not handled by `parse` are guaranteed by the schema's types and constraints.
 
 extension DeviceRecord {
-    init(row: Row) throws {
+    init(row: Row, storage: DeviceDetails) throws {
         id = try row.parse("id", UUID.init(uuidString:))
         kind = try row.parse("kind", DeviceKind.init(rawValue:))
         serial = row["serial"]
         hardwareModel = row["hardware_model"] ?? ""
         chip = row["chip"]
         memoryBytes = row["memory_bytes"]
-        storageBytes = row["storage_bytes"]
+        // The row keeps a value that was not read again, so it can be of a storage replaced since.
+        storageBytes = kind == .mac ? row["storage_bytes"] : storage.storageBytes
+        storageModel = storage.storageModel
+        storageManufacturer = storage.storageManufacturer
+        isCellular = row["is_cellular"]
         firstSeenAt = Date(unixMilliseconds: row["first_seen_at"])
         lastSeenAt = Date(unixMilliseconds: row["last_seen_at"])
     }

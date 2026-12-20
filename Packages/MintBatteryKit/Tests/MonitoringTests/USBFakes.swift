@@ -1,4 +1,5 @@
 import Foundation
+import Measurement
 import os
 @testable import Monitoring
 
@@ -10,6 +11,8 @@ final class FakeUSB: USBDeviceSource {
         var sessions: [FakeSession] = []
         var results: [String: USBReadResult] = [:]
         var gates: [String: Gate] = [:]
+        var details: [String: DeviceDetails] = [:]
+        var detailGates: [String: Gate] = [:]
         var listGate: Gate?
         var listeners: [AsyncStream<Void>.Continuation] = []
     }
@@ -50,6 +53,11 @@ final class FakeUSB: USBDeviceSource {
     /// What `udid` answers from now on.
     func answer(_ udid: String, _ result: USBReadResult) { state.withLock { $0.results[udid] = result } }
 
+    func answerDetails(_ udid: String, _ details: DeviceDetails?) { state.withLock { $0.details[udid] = details } }
+
+    /// Holds up the questions for details that begin from now on.
+    func holdDetails(_ udid: String, at gate: Gate?) { state.withLock { $0.detailGates[udid] = gate } }
+
     /// Holds up the next list. It is as old as its beginning.
     func holdNextList(at gate: Gate) { state.withLock { $0.listGate = gate } }
 
@@ -67,6 +75,12 @@ final class FakeUSB: USBDeviceSource {
         let (result, gate) = state.withLock { ($0.results[udid] ?? .failed, $0.gates[udid]) }
         await gate?.pass()
         return result
+    }
+
+    fileprivate func readDetails(_ udid: String) async -> DeviceDetails? {
+        let (details, gate) = state.withLock { ($0.details[udid], $0.detailGates[udid]) }
+        await gate?.pass()
+        return details
     }
 
     func attachedDevices() async -> [USBAttachment]? {
@@ -94,7 +108,7 @@ final class FakeUSB: USBDeviceSource {
 final class FakeSession: USBSession {
     let attachment: USBAttachment
     private let source: FakeUSB
-    private let state = OSAllocatedUnfairLock(initialState: (reads: 0, running: 0, overlapped: false, closed: 0))
+    private let state = OSAllocatedUnfairLock(initialState: (reads: 0, detailReads: 0, running: 0, overlapped: false, closed: 0))
 
     init(_ attachment: USBAttachment, source: FakeUSB) {
         self.attachment = attachment
@@ -102,6 +116,7 @@ final class FakeSession: USBSession {
     }
 
     var reads: Int { state.withLock { $0.reads } }
+    var detailReads: Int { state.withLock { $0.detailReads } }
     /// Whether two reads ever ran at the same time.
     var overlapped: Bool { state.withLock { $0.overlapped } }
     var closed: Int { state.withLock { $0.closed } }
@@ -114,6 +129,16 @@ final class FakeSession: USBSession {
         }
         defer { state.withLock { $0.running -= 1 } }
         return await source.read(attachment.udid)
+    }
+
+    func readDetails() async -> DeviceDetails? {
+        state.withLock {
+            $0.detailReads += 1
+            $0.running += 1
+            if $0.running > 1 { $0.overlapped = true }
+        }
+        defer { state.withLock { $0.running -= 1 } }
+        return await source.readDetails(attachment.udid)
     }
 
     func close() { state.withLock { $0.closed += 1 } }

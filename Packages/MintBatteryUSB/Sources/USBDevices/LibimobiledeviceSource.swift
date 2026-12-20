@@ -52,19 +52,43 @@ final class DeviceSession: USBSession {
 
     func read() async -> USBReadResult {
         await queue.result { [self] in
-            if device == nil, !isClosed { device = mb_usb_open(attachment.udid, attachment.connection) }
-            guard let device else { return .failed }
-            var xml: UnsafeMutablePointer<CChar>?
-            var length = 0
-            switch mb_usb_read(device, &xml, &length) {
-            case MB_USB_OK:
-                defer { mb_usb_free(xml) }
-                return Self.result(of: xml.map { Data(bytes: $0, count: length) } ?? Data())
-            case MB_USB_NEEDS_TRUST: return .needsTrust
-            case MB_USB_TRUST_DENIED: return .deniedTrust
-            default: return .failed
+            let (result, answer) = ask(mb_usb_read)
+            return switch result {
+            case MB_USB_OK: Self.result(of: answer)
+            case MB_USB_NEEDS_TRUST: .needsTrust
+            case MB_USB_TRUST_DENIED: .deniedTrust
+            default: .failed
             }
         }
+    }
+
+    func readDetails() async -> DeviceDetails? {
+        await queue.result { [self] in
+            let (result, answer) = ask(mb_usb_read_details)
+            return result == MB_USB_OK ? DeviceDetails(iosProperties: Self.properties(in: answer)) : nil
+        }
+    }
+
+    private typealias Question = (
+        OpaquePointer?, UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?, UnsafeMutablePointer<Int>?
+    ) -> mb_usb_result_t
+
+    /// Only on `queue`. The answer is empty unless the result is `MB_USB_OK`.
+    private func ask(_ question: Question) -> (mb_usb_result_t, Data) {
+        if device == nil, !isClosed { device = mb_usb_open(attachment.udid, attachment.connection) }
+        guard let device else { return (MB_USB_FAILED, Data()) }
+        var xml: UnsafeMutablePointer<CChar>?
+        var length = 0
+        let result = question(device, &xml, &length)
+        defer { mb_usb_free(xml) }
+        return (result, xml.map { Data(bytes: $0, count: length) } ?? Data())
+    }
+
+    /// Empty if `xml` cannot be read.
+    private static func properties(in xml: Data) -> [String: Any] {
+        // A single string with broken UTF-8 would otherwise make everything unreadable.
+        let valid = Data(String(decoding: xml, as: UTF8.self).utf8)
+        return (try? PropertyListSerialization.propertyList(from: valid, format: nil)) as? [String: Any] ?? [:]
     }
 
     func close() {
@@ -77,10 +101,8 @@ final class DeviceSession: USBSession {
 
     /// What `mb_usb_read` gave.
     static func result(of xml: Data) -> USBReadResult {
-        // A single string with broken UTF-8 would otherwise make everything unreadable.
-        let valid = Data(String(decoding: xml, as: UTF8.self).utf8)
-        guard let answer = try? PropertyListSerialization.propertyList(from: valid, format: nil) as? [String: Any],
-              let properties = answer["Identity"] as? [String: Any] else { return .failed }
+        let answer = properties(in: xml)
+        guard let properties = answer["Identity"] as? [String: Any] else { return .failed }
         guard let identity = DeviceIdentity(iosProperties: properties) else {
             return DeviceIdentity.isOtherKind(iosProperties: properties) ? .unsupported : .failed
         }

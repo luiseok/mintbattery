@@ -20,13 +20,19 @@ public struct DeviceIdentity: Equatable, Sendable {
     public var chip: String?
     public var memoryBytes: Int64?
     public var storageBytes: Int64?
+    /// What an iPhone or iPad says about its storage. For a Mac, `StorageReading` has it.
+    public var storageModel: String?
+    public var storageManufacturer: String?
+    /// Whether the product can use cellular networks, not whether it does. Nil for a Mac.
+    public var isCellular: Bool?
     public var osVersion: String
 
     /// Without a marketing name, the one of the hardware model is used if it is known.
     public init(
         kind: DeviceKind, serial: String? = nil, hardwareModel: String, marketingName: String? = nil,
         deviceName: String? = nil, chip: String? = nil, memoryBytes: Int64? = nil,
-        storageBytes: Int64? = nil, osVersion: String
+        storageBytes: Int64? = nil, storageModel: String? = nil, storageManufacturer: String? = nil,
+        isCellular: Bool? = nil, osVersion: String
     ) {
         self.kind = kind
         self.serial = serial
@@ -36,6 +42,9 @@ public struct DeviceIdentity: Equatable, Sendable {
         self.chip = chip
         self.memoryBytes = memoryBytes
         self.storageBytes = storageBytes
+        self.storageModel = storageModel
+        self.storageManufacturer = storageManufacturer
+        self.isCellular = isCellular
         self.osVersion = osVersion
     }
 
@@ -48,6 +57,13 @@ public struct DeviceIdentity: Equatable, Sendable {
         self.init(
             kind: kind, serial: text("SerialNumber", DeviceText.serial), hardwareModel: model,
             deviceName: text("DeviceName", DeviceText.other), osVersion: version)
+    }
+
+    public mutating func add(_ details: DeviceDetails) {
+        storageBytes = details.storageBytes
+        storageModel = details.storageModel
+        storageManufacturer = details.storageManufacturer
+        isCellular = details.isCellular
     }
 
     /// Whether a device with these properties says that it is neither an iPhone nor an iPad.
@@ -112,5 +128,51 @@ public struct DeviceIdentity: Equatable, Sendable {
 
     static func nonBlank(_ text: String) -> String? {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+}
+
+/// What an iPhone or iPad is asked apart from its battery, because it hardly ever changes. See
+/// `DeviceIdentity`.
+public struct DeviceDetails: Equatable, Sendable {
+    public var storageBytes: Int64?
+    public var storageModel: String?
+    public var storageManufacturer: String?
+    public var isCellular: Bool?
+
+    public init(
+        storageBytes: Int64? = nil, storageModel: String? = nil, storageManufacturer: String? = nil,
+        isCellular: Bool? = nil
+    ) {
+        self.storageBytes = storageBytes
+        self.storageModel = storageModel
+        self.storageManufacturer = storageManufacturer
+        self.isCellular = isCellular
+    }
+
+    /// What is known after `next` was read: the last value of each that was read. But nothing about
+    /// the storage from before a change, because that can be of another storage.
+    public func followed(by next: DeviceDetails) -> DeviceDetails {
+        func differs<T: Equatable>(_ old: T?, _ new: T?) -> Bool { old != nil && new != nil && old != new }
+        var known = next
+        known.isCellular = next.isCellular ?? isCellular
+        if differs(storageModel, next.storageModel) || differs(storageManufacturer, next.storageManufacturer)
+            || differs(storageBytes, next.storageBytes) { return known }
+        known.storageModel = next.storageModel ?? storageModel
+        known.storageManufacturer = next.storageManufacturer ?? storageManufacturer
+        known.storageBytes = next.storageBytes ?? storageBytes
+        return known
+    }
+
+    public var isComplete: Bool {
+        storageBytes != nil && storageModel != nil && storageManufacturer != nil && isCellular != nil
+    }
+
+    /// With the keys of `mb_usb_read_details`. A capacity counts from 1 GB to 1,000 TB.
+    public init(iosProperties properties: [String: Any]) {
+        storageBytes = (properties["TotalDiskCapacity"] as? NSNumber).flatMap { Int64(exactly: $0) }
+            .flatMap { (1_000_000_000...1_000_000_000_000_000).contains($0) ? $0 : nil }
+        storageModel = DeviceText.other(properties["Model"] as? String)
+        storageManufacturer = DeviceText.other(properties["Manufacturer"] as? String)
+        isCellular = properties["TelephonyCapability"] as? Bool
     }
 }

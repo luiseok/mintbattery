@@ -49,6 +49,11 @@ import Observation
         /// Whether a read of the session has not ended yet. It can outlast `measuring`.
         var isReading = false
         var isBusy: Bool { measuring != nil || isReading }
+        /// What the device said since it was plugged in. Asked for after a reading was shown and
+        /// saved, because a device that does not answer must not cost it.
+        var details: DeviceDetails?
+        /// Nil once nothing is missing.
+        var detailsSchedule: Schedule? = Schedule()
         var serial: String?
         var batterySerial: String?
         /// The last value the OS reported for the battery since the device was plugged in.
@@ -125,6 +130,12 @@ import Observation
 
     private func start(now: Date) async -> [Task<Void, Never>] {
         await updateList()
+        // The question for the details is still held up, and no reading can begin. One without an
+        // answer ends before that.
+        for connection in connections.values where connection.measuring == nil && connection.isReading
+            && connection.outcome == .answers && connection.schedule.isDue(at: now, atMost: 60) {
+            update(connection) { $0.state = .unresponsive }
+        }
         return connections.values
             .filter { $0.isDue(at: now, isVisible: isVisible) }
             .map { measure($0, now: now) }
@@ -166,7 +177,7 @@ import Observation
     @discardableResult
     private func measure(_ connection: Connection, now: Date) -> Task<Void, Never> {
         let task = Task {
-            await take(await read(connection), from: connection, now: now)
+            await take(await limited(connection) { await $0.read() }, from: connection, now: now)
             connection.measuring = nil
         }
         connection.measuring = task
@@ -174,11 +185,13 @@ import Observation
     }
 
     /// Nil if the read did not end in time. What it gives later is not used.
-    private func read(_ connection: Connection) async -> USBReadResult? {
-        let (results, first) = AsyncStream<USBReadResult?>.makeStream(bufferingPolicy: .bufferingOldest(1))
+    private func limited<T: Sendable>(
+        _ connection: Connection, _ read: @escaping @Sendable (any USBSession) async -> T
+    ) async -> T? {
+        let (results, first) = AsyncStream<T?>.makeStream(bufferingPolicy: .bufferingOldest(1))
         connection.isReading = true
         Task {
-            first.yield(await connection.session.read())
+            first.yield(await read(connection.session))
             connection.isReading = false
         }
         let limit = Task { [readTimeout] in
@@ -195,7 +208,17 @@ import Observation
         case .ok(let identity, let reading) where connection.serial == nil || connection.serial == identity.serial:
             connection.serial = identity.serial
             connection.outcome = .answers
-            if await show(identity, reading, of: connection, now: now) {
+            var isSaved = await show(identity, reading, of: connection, now: now)
+            if connection.detailsSchedule?.isDue(at: now) == true, isCurrent(connection) {
+                connection.detailsSchedule?.succeeded(at: now, next: 3_600)
+                if let details = await limited(connection, { await $0.readDetails() }) ?? nil {
+                    let known = (connection.details ?? DeviceDetails()).followed(by: details)
+                    connection.details = known
+                    if known.isComplete { connection.detailsSchedule = nil }
+                    isSaved = await show(identity, reading, of: connection, now: now)
+                }
+            }
+            if isSaved {
                 connection.schedule.succeeded(at: now, next: 3_600)
             } else {
                 connection.schedule.failed(at: now)
@@ -237,18 +260,34 @@ import Observation
             health = await store.storedHealth(of: identity, batterySerial: connection.batterySerial, insteadOf: health)
         }
         health = .reported(health, orEstimatedFrom: reading, at: now)
+        // What the device has not said yet is shown as it was recorded.
+        let details = connection.details
+        var shown = identity
+        if let details, details.isComplete || store == nil {
+            shown.add(details)
+        } else if let store {
+            let recorded = await offMainActor { try? store.knownDetails(of: identity) } ?? DeviceDetails()
+            shown.add(recorded.followed(by: details ?? DeviceDetails()))
+        }
         guard isCurrent(connection) else { return true }
-        identities[connection.attachment.udid] = identity
-        update(connection) {
+        identities[connection.attachment.udid] = shown
+        update(connection) { [shown] in
             $0.state = .ready
-            $0.identity = identity
+            $0.identity = shown
             $0.battery = reading
             $0.health = reading == nil ? nil : health
         }
 
-        guard let store, let reading,
-              let measurement = BatteryMeasurement(reading, of: identity, at: now, app: app) else { return true }
-        let stored = await offMainActor { try? store.recordBattery(measurement) }
+        let measurement = reading.flatMap { BatteryMeasurement($0, of: identity, at: now, app: app) }
+        guard let store, measurement != nil || details != nil else { return true }
+        let stored: Bool? = await offMainActor {
+            do {
+                let hasNewDetails = try details.map { try store.recordDetails($0, of: identity, at: now) } ?? false
+                return try measurement.map { try store.recordBattery($0) } ?? false || hasNewDetails
+            } catch {
+                return nil
+            }
+        }
         update(connection) { $0.savingFailures.add(.battery, failed: stored == nil) }
         if stored == true { historyRevision += 1 }
         return stored != nil

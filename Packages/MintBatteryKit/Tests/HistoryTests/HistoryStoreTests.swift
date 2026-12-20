@@ -14,7 +14,7 @@ struct HistoryStoreTests {
 
     private func rowCounts(_ store: HistoryStore) throws -> [String: Int] {
         try store.database.read { db in
-            let tables = ["devices", "battery_measurements", "storage_measurements", "battery_samples"]
+            let tables = ["devices", "battery_measurements", "storage_measurements", "storage_parts", "battery_samples"]
             return try Dictionary(uniqueKeysWithValues: tables.map { table in
                 (table, try Table(table).fetchCount(db))
             })
@@ -48,7 +48,8 @@ struct HistoryStoreTests {
         let device = try #require(try store.devices().first)
         #expect(device == DeviceRecord(
             id: device.id, kind: .mac, serial: "TESTDEVICE01", hardwareModel: "Mac15,6", chip: "Test Chip",
-            memoryBytes: 38_654_705_664, storageBytes: 994_662_584_320, firstSeenAt: start, lastSeenAt: after(1)))
+            memoryBytes: 38_654_705_664, storageBytes: 994_662_584_320, storageModel: nil, storageManufacturer: nil,
+            isCellular: nil, firstSeenAt: start, lastSeenAt: after(1)))
         #expect(try store.batteryHistory(deviceID: device.id)
             == [BatteryRecord(seq: 1, deviceID: device.id, measurement: measurement)])
 
@@ -68,7 +69,8 @@ struct HistoryStoreTests {
         let device = try #require(try store.devices().first)
         #expect(device == DeviceRecord(
             id: device.id, kind: .iphone, serial: "TESTDEVICE02", hardwareModel: "iPhone16,1", chip: nil,
-            memoryBytes: nil, storageBytes: nil, firstSeenAt: start, lastSeenAt: start))
+            memoryBytes: nil, storageBytes: nil, storageModel: nil, storageManufacturer: nil, isCellular: nil,
+            firstSeenAt: start, lastSeenAt: start))
         let measurement = try #require(try store.batteryHistory(deviceID: device.id).first).measurement
         #expect(measurement.cycleCount == 7 && measurement.source == .usbIOS && measurement.osVersion == "27.0")
         #expect(measurement.osHealthPercent == nil && measurement.osCondition == nil && measurement.osReportedAt == nil)
@@ -488,7 +490,8 @@ struct HistoryStoreTests {
         #expect(try !store.recordBattery(Sample.battery(), of: unread, at: after(120)))
         #expect(try store.devices() == [DeviceRecord(
             id: first.id, kind: .mac, serial: "TESTDEVICE01", hardwareModel: "Mac15,6", chip: "Test Chip",
-            memoryBytes: 38_654_705_664, storageBytes: 994_662_584_320, firstSeenAt: start, lastSeenAt: after(120))])
+            memoryBytes: 38_654_705_664, storageBytes: 994_662_584_320, storageModel: nil, storageManufacturer: nil,
+            isCellular: nil, firstSeenAt: start, lastSeenAt: after(120))])
 
         // An earlier clock changes neither time.
         try store.recordBattery(Sample.battery(), of: Sample.mac(), at: after(-60))
@@ -614,6 +617,148 @@ struct HistoryStoreTests {
         #expect(storage.map(\.osVersion) == battery.map(\.measurement.osVersion))
     }
 
+    // MARK: - Storage of iPhones and iPads
+
+    private func pad(_ change: (inout DeviceIdentity) -> Void = { _ in }) -> DeviceIdentity {
+        var identity = DeviceIdentity(
+            kind: .ipad, serial: "TESTDEVICE02", hardwareModel: "iPad13,6", storageBytes: 256_000_000_000,
+            storageModel: "TESTSSD01", storageManufacturer: "TESTVENDOR", isCellular: true, osVersion: "27.4")
+        change(&identity)
+        return identity
+    }
+
+    /// With what `identity` has.
+    @discardableResult
+    private func recordDetails(of identity: DeviceIdentity, in store: HistoryStore, at date: Date) throws -> Bool {
+        let details = DeviceDetails(
+            storageBytes: identity.storageBytes, storageModel: identity.storageModel,
+            storageManufacturer: identity.storageManufacturer, isCellular: identity.isCellular)
+        return try store.recordDetails(details, of: identity, at: date)
+    }
+
+    private func parts(_ store: HistoryStore) throws -> [String] {
+        try store.database.read {
+            try String.fetchAll($0, sql: """
+                SELECT model || ' ' || manufacturer || ' ' || capacity_bytes || ' ' || os_version || ' ' || app_version
+                FROM storage_parts ORDER BY seq
+                """)
+        }
+    }
+
+    @Test func aStoragePartIsRecordedOnceAndAfterChanges() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        #expect(try recordDetails(of: pad(), in: store, at: start))
+        #expect(try !recordDetails(of: pad(), in: store, at: after(3 * day)))
+        // Unread values are not a change, and do not replace known ones.
+        let unread = pad { ($0.storageModel, $0.storageManufacturer, $0.storageBytes, $0.isCellular) = (nil, " ", nil, nil) }
+        #expect(try !recordDetails(of: unread, in: store, at: after(4 * day)))
+        var device = try #require(try store.devices().first)
+        #expect(device.storageModel == "TESTSSD01" && device.storageManufacturer == "TESTVENDOR")
+        #expect(device.storageBytes == 256_000_000_000 && device.isCellular == true)
+
+        #expect(try recordDetails(of: pad { $0.storageModel = "TESTSSD02" }, in: store, at: after(5 * day)))
+        #expect(try recordDetails(of: pad { $0.storageModel = "TESTSSD02"; $0.storageBytes = 512_000_000_000 }, in: store, at: after(6 * day)))
+        #expect(try parts(store) == [
+            "TESTSSD01 TESTVENDOR 256000000000 27.4 1.0.0", "TESTSSD02 TESTVENDOR 256000000000 27.4 1.0.0",
+            "TESTSSD02 TESTVENDOR 512000000000 27.4 1.0.0",
+        ])
+        device = try #require(try store.devices().first)
+        #expect(device.storageModel == "TESTSSD02" && device.storageBytes == 512_000_000_000)
+    }
+
+    /// Readings that miss different values in turn are no changes.
+    @Test func partlyReadStorageIsCompletedOnce() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        let names = pad { $0.storageBytes = nil }
+        let capacity = pad { ($0.storageModel, $0.storageManufacturer) = (nil, nil) }
+        #expect(try recordDetails(of: names, in: store, at: start))
+        #expect(try recordDetails(of: capacity, in: store, at: after(day)))
+        #expect(try !recordDetails(of: names, in: store, at: after(2 * day)))
+        #expect(try !recordDetails(of: capacity, in: store, at: after(3 * day)))
+        #expect(try !recordDetails(of: pad(), in: store, at: after(4 * day)))
+        let device = try #require(try store.devices().first)
+        #expect(device.storageModel == "TESTSSD01" && device.storageManufacturer == "TESTVENDOR")
+    }
+
+    @Test func nothingIsCarriedOverFromAReplacedStorage() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        try recordDetails(of: pad(), in: store, at: start)
+        let other = pad { $0.storageModel = "TESTSSD02"; $0.storageManufacturer = nil }
+        #expect(try recordDetails(of: other, in: store, at: after(day)))
+        #expect(try !recordDetails(of: other, in: store, at: after(2 * day)))
+        var device = try #require(try store.devices().first)
+        #expect(device.storageModel == "TESTSSD02" && device.storageManufacturer == nil)
+
+        let third = pad { $0.storageModel = "TESTSSD03"; $0.storageBytes = nil }
+        #expect(try recordDetails(of: third, in: store, at: after(3 * day)))
+        device = try #require(try store.devices().first)
+        #expect(device.storageModel == "TESTSSD03" && device.storageBytes == nil)
+        #expect(try store.knownDetails(of: third) == DeviceDetails(
+            storageModel: "TESTSSD03", storageManufacturer: "TESTVENDOR", isCellular: true))
+        #expect(try store.knownDetails(of: pad { $0.serial = "TESTDEVICE03" }) == DeviceDetails())
+    }
+
+    @Test func aDeviceThatSaysNothingAboutItsStorageHasNoPart() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        let silent = pad { ($0.storageModel, $0.storageManufacturer, $0.storageBytes) = (nil, nil, nil) }
+        #expect(try recordDetails(of: silent, in: store, at: start))      // but that it has cellular
+        #expect(try !recordDetails(of: silent, in: store, at: after(day)))
+        #expect(try !recordDetails(of: pad { $0.serial = nil }, in: store, at: start))
+        #expect(try parts(store).isEmpty)
+        let device = try #require(try store.devices().first)
+        #expect(device.storageModel == nil && device.storageManufacturer == nil && device.isCellular == true)
+    }
+
+    @Test func eachDeviceHasItsOwnLatestPart() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        try recordDetails(of: pad(), in: store, at: start)
+        try recordDetails(of: pad { $0.serial = "TESTDEVICE03"; $0.storageModel = "TESTSSD03" }, in: store, at: after(1))
+        try recordDetails(of: pad { $0.storageModel = "TESTSSD02" }, in: store, at: after(2))
+        #expect(try store.devices().map(\.storageModel) == ["TESTSSD02", "TESTSSD03"])
+    }
+
+    @Test func aDeviceCannotFillTheDiskWithStorageParts() throws {
+        let store = try HistoryStore.inMemory(appVersion: "1.0.0")
+        let recorded = try (0..<60).count { number in
+            try recordDetails(of: pad { $0.storageModel = "TESTSSD\(number)" }, in: store, at: after(Double(number)))
+        }
+        #expect(recorded == 50)
+    }
+
+    /// As the first version of the app left it.
+    @Test func aFileOfTheFirstVersionIsKept() throws {
+        let folder = try TemporaryFolder()
+        let id = UUID(), battery = UUID(), storage = UUID()
+        try folder.withDatabase { _ in }
+        let queue = try DatabaseQueue(path: folder.database.path)
+        try Schema.migrator.migrate(queue, upTo: "v1")
+        try queue.write { db in
+            try db.execute(
+                sql: "INSERT INTO devices VALUES (?, 'mac', 'TESTDEVICE01', 'Mac15,6', 'Test Chip', 1, 2, 3, 4)",
+                arguments: [id.uuidString])
+            try db.execute(
+                sql: """
+                    INSERT INTO battery_measurements VALUES (
+                        7, ?, ?, 1, 3, 'Mac15,6', 109, 92, 'normal', 3, 5545, 5800, 6249, 'TESTBATTERY01', '{}',
+                        'mac_local', '27.3.0', '1.0.0', '7')
+                    """,
+                arguments: [battery.uuidString, id.uuidString])
+            try db.execute(
+                sql: "INSERT INTO storage_measurements VALUES (8, ?, ?, 4, 2, 5, 6, 7, 8, 'TESTSSD01', NULL, '27.3.0', '1.0.0')",
+                arguments: [storage.uuidString, id.uuidString])
+        }
+        try queue.close()
+
+        let store = try folder.store()
+        let device = try #require(try store.devices().first)
+        #expect(device.id == id && device.memoryBytes == 1 && device.storageBytes == 2)
+        #expect(device.storageModel == nil && device.isCellular == nil)
+        #expect(try store.batteryHistory(deviceID: id).map(\.id) == [battery])
+        #expect(try store.batteryHistory(deviceID: id).first?.measurement.cycleCount == 109)
+        #expect(try store.storageHistory(deviceID: id).map(\.id) == [storage])
+        #expect(try recordDetails(of: pad(), in: store, at: start))
+    }
+
     // MARK: - Deletion
 
     @Test func deletingADeviceRemovesEverything() throws {
@@ -621,6 +766,7 @@ struct HistoryStoreTests {
         for serial in ["TESTDEVICE01", "TESTDEVICE02"] {
             try store.recordBattery(Sample.battery(), of: Sample.mac(serial: serial), at: start)
             try store.recordStorage(Sample.storage(), of: Sample.mac(serial: serial), at: start)
+            try recordDetails(of: Sample.mac(serial: serial), in: store, at: start)
         }
         let devices = try store.devices()
         try #require(devices.count == 2)
@@ -635,7 +781,7 @@ struct HistoryStoreTests {
         #expect(try store.batteryHistory(deviceID: kept.id) == keptBattery)
         #expect(try store.storageHistory(deviceID: kept.id) == keptStorage)
         #expect(try rowCounts(store) == [
-            "devices": 1, "battery_measurements": 1, "storage_measurements": 1, "battery_samples": 1,
+            "devices": 1, "battery_measurements": 1, "storage_measurements": 1, "storage_parts": 1, "battery_samples": 1,
         ])
 
         try store.deleteDevice(id: kept.id)
@@ -778,7 +924,7 @@ struct HistoryStoreTests {
     @Test func newerDatabaseWithAHotJournalIsRefusedAndUntouched() throws {
         let folder = try TemporaryFolder()
         try recordOnce(in: folder)
-        try folder.withDatabase { try $0.execute(sql: "PRAGMA user_version = 2") }
+        try folder.withDatabase { try $0.execute(sql: "PRAGMA user_version = 999") }
         try folder.crash(during: interruptedWrite)
         let before = try folder.contents()
         #expect(before.count == 2)
@@ -866,7 +1012,7 @@ struct HistoryStoreTests {
         try recordOnce(in: folder)
         try folder.withDatabase {
             // Without "v1" a migration would be attempted, and would show up here.
-            try $0.execute(sql: "UPDATE grdb_migrations SET identifier = 'v999'")
+            try $0.execute(sql: "UPDATE grdb_migrations SET identifier = 'v999' WHERE identifier = 'v1'")
         }
         try folder.crash(during: interruptedWrite)
         #expect(throws: HistoryError.newerVersion) { try folder.store() }
@@ -874,7 +1020,7 @@ struct HistoryStoreTests {
             (try String.fetchAll($0, sql: "SELECT identifier FROM grdb_migrations"),
              try Int.fetchAll($0, sql: "SELECT cycle_count FROM battery_measurements"))
         }
-        #expect(migrations == ["v999"])
+        #expect(Set(migrations) == ["v2", "v999"])
         #expect(cycles == [109])
     }
 
