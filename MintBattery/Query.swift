@@ -24,13 +24,15 @@ import Observation
         attempt += 1
     }
 
-    func run(_ read: @escaping @Sendable () throws -> Value) async {
+    /// Returns whether `state` has the result. It has not if a newer read was started meanwhile.
+    @discardableResult func run(_ read: @escaping @Sendable () throws -> Value) async -> Bool {
         newestRead += 1
         let number = newestRead
         let value = try? await offMainActor(read)
         try? await Task.sleep(until: progressEnds, clock: .continuous)
-        guard number == newestRead else { return }
+        guard number == newestRead else { return false }
         state = value.map(State.loaded) ?? .failed
+        return true
     }
 }
 

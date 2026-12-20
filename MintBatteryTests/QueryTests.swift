@@ -54,10 +54,10 @@ extension Query {
         let slow = HeldRead()
         let first = Task { await query.run { try slow(result) } }
         await slow.start()
-        await query.run { 24 }
+        #expect(await query.run { 24 })
         #expect(query.value == 24)
         slow.finish.signal()
-        await first.value
+        #expect(await !first.value)
         #expect(query.value == 24)
     }
 

@@ -41,7 +41,7 @@ import Observation
     }
 
     func refresh() async {
-        await query.run { [store, identity = mac.identity] in
+        let isNewest = await query.run { [store, identity = mac.identity] in
             let thisMac = try store.deviceID(of: identity)
             let records = try store.devices()
             let names = DeviceNaming.pastDeviceNames(records.filter { $0.id != thisMac })
@@ -49,7 +49,8 @@ import Observation
                 Device(record: $0, name: names[$0.id] ?? Formatting.deviceName(identity), isThisMac: $0.id == thisMac)
             }
         }
-        if case .loaded(let devices) = query.state { loaded = devices }
+        // Otherwise the state can still list a device that was deleted meanwhile.
+        if isNewest, case .loaded(let devices) = query.state { loaded = devices }
     }
 
     /// Those that are neither this Mac nor connected.
