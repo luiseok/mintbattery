@@ -1,5 +1,3 @@
-# Runs the tests of MintBatteryKit. The app and MintBatteryUSB need the USB libraries, which would have
-# to be built first.
 name: CI
 
 on:
@@ -21,3 +19,35 @@ jobs:
           persist-credentials: false
       - run: swift --version
       - run: swift test --package-path Packages/MintBatteryKit
+
+  app:
+    name: App and MintBatteryUSB (Xcode ${{ matrix.xcode }})
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest one that the README promises, and a current one.
+        xcode: ["26.0.1", "26.6"]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
+      - name: Restore the USB libraries
+        id: usb-libs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: Packages/MintBatteryUSB/Vendor
+          key: usb-libs-${{ matrix.xcode }}-${{ hashFiles('Scripts/build-usb-libs.sh') }}
+      - name: Build the USB libraries
+        if: steps.usb-libs.outputs.cache-hit != 'true'
+        run: Scripts/build-usb-libs.sh
+      - run: swift test --package-path Packages/MintBatteryUSB
+      - name: Test the app
+        timeout-minutes: 10
+        run: xcodebuild test -project MintBattery.xcodeproj -scheme MintBattery -destination platform=macOS
+      - name: Build the app for release
+        run: xcodebuild build -project MintBattery.xcodeproj -scheme MintBattery -configuration Release -destination platform=macOS
