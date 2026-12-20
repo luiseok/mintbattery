@@ -270,7 +270,8 @@ final class FakePhones: USBDeviceSource {
     @Test func librariesAreInTheApp() throws {
         let frameworks = try #require(Bundle.main.privateFrameworksURL)
         let files = try FileManager.default.contentsOfDirectory(atPath: frameworks.path)
-        #expect(Set(files.filter { $0.hasSuffix(".dylib") }) == [
+        // Xcode 26 puts its own for the tests there, too.
+        #expect(Set(files.filter { $0.hasSuffix(".dylib") && !$0.hasPrefix("libXCTest") }) == [
             "libcrypto.3.dylib", "libimobiledevice-1.0.6.dylib", "libimobiledevice-glue-1.0.0.dylib",
             "libplist-2.0.12.dylib", "libssl.3.dylib", "libusbmuxd-2.0.7.dylib",
         ])
