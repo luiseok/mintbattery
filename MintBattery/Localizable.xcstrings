@@ -777,6 +777,22 @@
         }
       }
     },
+    "모델명" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Model"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모델명"
+          }
+        }
+      }
+    },
     "민트배터리" : {
       "localizations" : {
         "en" : {
@@ -1589,6 +1605,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "정상"
+          }
+        }
+      }
+    },
+    "제조사" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manufacturer"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제조사"
           }
         }
       }

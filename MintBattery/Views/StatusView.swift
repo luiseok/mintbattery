@@ -49,6 +49,8 @@ private struct MacStatus: View {
 
     @ViewBuilder private var storage: some View {
         if let storage = mac.storage {
+            if let manufacturer = storage.manufacturer { ValueRow("제조사", manufacturer) }
+            if let model = storage.model { ValueRow("모델명", model) }
             ValueRow("수명 사용률", Formatting.percent(Double(storage.percentageUsed)))
             ValueRow("누적 쓰기량", Formatting.bytes(storage.bytesWritten))
             ValueRow("누적 사용 시간", Formatting.hours(Int(storage.powerOnHours)))
