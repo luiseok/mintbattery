@@ -11,8 +11,8 @@ No prebuilt download is available yet. To use the app, you need to build it your
 
 ## What it does
 
-- **Mac:** Shows the battery's maximum capacity, cycle count, condition, full charge capacity, and charge level. Also shows the internal SSD's lifespan used, data written, power-on time, and power cycles.
-- **iPhone and iPad:** Shows the maximum capacity, cycle count, full charge capacity, and charge level when connected with a USB cable. The device must trust this Mac.
+- **Mac:** Shows the battery's maximum capacity, cycle count, condition, full charge capacity, and charge level. Also shows the internal SSD's manufacturer, model, lifespan used, data written, power-on time, and power cycles.
+- **iPhone and iPad:** When connected with a USB cable, shows the battery's maximum capacity, cycle count, full charge capacity, and charge level. Also shows the storage manufacturer, model, and capacity, and for an iPad, whether it supports cellular. Storage lifespan used and data written cannot be read. The device must trust this Mac.
 - **History:** Saves a record on the first measurement, when a key value changes, and once a day. Charts and tables show changes in maximum capacity, cycle count, and SSD data written.
 - **Analysis:** Records this Mac's battery voltage, current, and charge level every minute, and shows charts for the last 24 hours, 7 days, or 30 days.
 - **Menu Bar:** Shows the values you choose (charge level, maximum capacity, cycle count) next to the icon.

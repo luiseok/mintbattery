@@ -11,7 +11,7 @@
 **기기마다** 다음을 저장합니다. 일련번호를 읽을 수 없는 기기는 기록하지 않습니다.
 
 - 종류(Mac, iPhone, iPad), 기기 일련번호, 모델 식별자
-- Mac은 칩, 메모리 크기, 저장 용량도 저장
+- 저장 용량. Mac은 칩과 메모리 크기도, iPhone과 iPad는 셀룰러 지원 여부도 저장
 - 처음 확인한 시각과 마지막으로 확인한 시각
 
 **배터리 기록마다** 다음을 저장합니다.
@@ -29,9 +29,14 @@
 - SSD의 모델명과 제조사
 - macOS 버전과 앱 버전
 
+**iPhone과 iPad의 저장 장치 기록마다** 다음을 저장합니다. 처음 읽었을 때와 값이 바뀌었을 때만 기록합니다.
+
+- 측정 시각, 저장 장치의 모델명과 제조사, 저장 용량
+- 기기의 운영체제 버전과 앱 버전
+
 **Mac 배터리의 1분 간격 기록**에는 측정 시각, 전압, 전류, 충전량을 저장합니다.
 
-기기, 배터리 기록, SSD 기록에는 무작위로 만든 ID가 붙고, 모든 기록에는 순서대로 번호가 붙습니다.
+기기, 배터리 기록, SSD 기록, 저장 장치 기록에는 무작위로 만든 ID가 붙고, 모든 기록에는 순서대로 번호가 붙습니다.
 
 앱 설정에는 메뉴 막대 표시 여부와 표시할 항목, 첫 실행 안내 표시 여부, 창의 위치와 크기를 저장합니다. macOS가 이 설정 파일에 자체 값을 추가할 수 있습니다. 로그인 시 자동 실행 여부는 macOS가 관리합니다.
 
@@ -68,8 +73,9 @@ defaults delete com.mintreborn.battery
 
 앱은 macOS의 USB 서비스를 통해 케이블로 연결된 기기와만 통신합니다. 기기에 다음을 요청합니다.
 
-- 기기 이름, 모델 식별자, 운영체제 버전, 일련번호
+- 기기 이름, 모델 식별자, 운영체제 버전, 일련번호, 저장 용량, 셀룰러 지원 여부
 - 배터리 정보. 기기는 배터리에 관한 여러 값을 한꺼번에 보내며, 앱은 위에 적은 항목만 저장합니다.
+- 저장 장치 정보. 기기는 저장 장치의 일련번호를 포함한 여러 값을 한꺼번에 보내며, 앱은 모델명과 제조사만 사용합니다.
 - 연결에 필요한 정보. 기기 종류가 포함되며, 신뢰를 설정할 때는 기기의 공개 키와 Wi-Fi 주소도 포함됩니다.
 
 사진, 메시지, 연락처, 앱 데이터는 요청하지 않습니다.
@@ -99,7 +105,7 @@ Records are stored in a single SQLite file. Any value that cannot be read is lef
 **For each device**, the app stores the items below. A device whose serial number cannot be read is not recorded.
 
 - Type (Mac, iPhone, iPad), device serial number, model identifier
-- For a Mac, also the chip, memory size, and storage capacity
+- Storage capacity. For a Mac, also the chip and memory size, and for an iPhone or iPad, whether it supports cellular
 - When it was first and last seen
 
 **For each battery record:**
@@ -117,9 +123,14 @@ Records are stored in a single SQLite file. Any value that cannot be read is lef
 - SSD model name and manufacturer
 - macOS version and app version
 
+**For each iPhone or iPad storage record**, the app stores the items below. One is saved only when the storage is first read or when a value changes.
+
+- Measurement time, storage model name and manufacturer, and storage capacity
+- Operating system version of the device and app version
+
 **One-minute Mac battery samples** store the time, voltage, current, and charge level.
 
-Devices, battery records, and SSD records are also assigned random IDs, and all records and samples are numbered in order.
+Devices, battery records, SSD records, and storage records are also assigned random IDs, and all records and samples are numbered in order.
 
 App settings store whether the menu bar item is shown and which values it displays, whether the first-launch notice has been shown, and the window position and size. macOS may add its own values to this file. Whether the app opens at login is managed by macOS.
 
@@ -156,8 +167,9 @@ The app cannot delete copies in backups.
 
 The app only communicates with devices connected by cable, through the macOS USB service. It asks a device for:
 
-- Its name, model identifier, operating system version, and serial number
+- Its name, model identifier, operating system version, serial number, storage capacity, and whether it supports cellular
 - Battery information. The device sends many battery values at once, and the app stores only those listed above.
+- Storage information. The device sends many values at once, including the serial number of the storage, and the app uses only the model name and manufacturer.
 - Connection details. These include the device type and, when trust is set up, the device's public key and Wi-Fi address.
 
 It does not ask for photos, messages, contacts, or app data.
