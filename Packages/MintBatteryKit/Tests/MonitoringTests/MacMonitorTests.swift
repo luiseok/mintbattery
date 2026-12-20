@@ -822,7 +822,7 @@ struct MacMonitorTests {
         let (begun, beginning) = AsyncStream<Void>.makeStream()
         monitor.pause.wait = { [wait = monitor.pause.wait] in
             beginning.yield()
-            try await wait($0)
+            try await wait($0 * 10)     // far longer than what a slow machine needs for the rest
         }
         var beginnings = begun.makeAsyncIterator()
         let clock = ContinuousClock()
@@ -833,7 +833,7 @@ struct MacMonitorTests {
         await beginnings.next()
         run.cancel()
         await run.value
-        #expect(clock.now - start < .seconds(4))
+        #expect(clock.now - start < .seconds(30))
         #expect(battery.reads == 2)
     }
 

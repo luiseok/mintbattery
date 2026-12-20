@@ -193,7 +193,7 @@ struct USBMonitorTests {
         #expect(usb.reads(phone) == 1 && monitor.devices.first?.state == .unresponsive)
         usb.holdDetails(phone, at: nil)
         gate.open()
-        while monitor.isBusy(udid: phone) { await Task.yield() }
+        try await until { !monitor.isBusy(udid: phone) }
         await monitor.tick(now: after(2 * hour))
         #expect(usb.reads(phone) == 2 && monitor.devices.first?.state == .ready)
         #expect(usb.sessions(phone).first?.overlapped == false)

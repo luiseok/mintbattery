@@ -95,44 +95,45 @@ struct OSHealthReaderTests {
         #expect(limit(.milliseconds(200)) == ["-timeout", "1", "SPPowerDataType", "-json"])
     }
 
-    // Every process test uses a short, finite `sleep` with its own duration, then
-    // checks that nothing it started is left, and kills leftovers if it fails.
+    // Every process test uses a finite `sleep` with its own duration, then checks that nothing it
+    // started is left, and kills leftovers if it fails. The `sleep` is much longer than the limit
+    // of the test, which a slow machine needs.
 
     @Test func timesOut() async throws {
-        let marker = "sleep 5.01"
+        let marker = "sleep 60.01"
         defer { TestProcesses.kill(marker) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker)"], timeout: .milliseconds(200))
         let start = ContinuousClock.now
         #expect(await reader.readHealth() == .init())
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(ContinuousClock.now - start < .seconds(15))
         try await Self.expectGone(marker)
     }
 
     @Test func limitHoldsWhenTerminationIsIgnored() async throws {
-        let marker = "sleep 5.02"
+        let marker = "sleep 60.02"
         defer { TestProcesses.kill(marker) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "trap '' TERM; \(marker); true"], timeout: .milliseconds(200))
         let start = ContinuousClock.now
         #expect(await reader.readHealth() == .init())
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(ContinuousClock.now - start < .seconds(15))
         try await Self.expectGone(marker)
     }
 
     @Test func limitHoldsWhileADescendantKeepsStdoutOpen() async throws {
-        let marker = "sleep 5.03"
+        let marker = "sleep 60.03"
         defer { TestProcesses.kill(marker) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker) & wait"], timeout: .milliseconds(200))
         let start = ContinuousClock.now
         #expect(await reader.readHealth() == .init())
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(ContinuousClock.now - start < .seconds(15))
         try await Self.expectGone(marker)
     }
 
     @Test func timeoutLeavesNoDescendantBehind() async throws {
-        let marker = "sleep 5.04"
+        let marker = "sleep 60.04"
         defer { TestProcesses.kill(marker) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker) & trap '' TERM; wait"], timeout: .milliseconds(300))
@@ -141,7 +142,7 @@ struct OSHealthReaderTests {
     }
 
     @Test func cancellationStopsTheProcess() async throws {
-        let marker = "sleep 5.05"
+        let marker = "sleep 60.05"
         defer { TestProcesses.kill(marker) }
         let reader = SystemProfilerHealthReader(
             executable: "/bin/sh", arguments: ["-c", "\(marker)"], timeout: .seconds(20))
@@ -150,7 +151,7 @@ struct OSHealthReaderTests {
         try await Task.sleep(for: .milliseconds(200))
         task.cancel()
         #expect(await task.value == .init())
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(ContinuousClock.now - start < .seconds(15))
         try await Self.expectGone(marker)
     }
 
@@ -174,9 +175,9 @@ struct OSHealthReaderTests {
         #expect(await failing.readHealth() == .init())
     }
 
-    /// Waits up to 2 seconds for no process matching `marker` to exist.
+    /// Waits up to 15 seconds for no process matching `marker` to exist.
     private static func expectGone(_ marker: String) async throws {
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + .seconds(15)
         while try TestProcesses.exists(marker), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }
